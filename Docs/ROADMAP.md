@@ -1,5 +1,7 @@
 # 开发路线
 
+2026-12-26 回运满仓修复：等候时保货、保体力，仍消耗饱食度，寻路与正常交付不减免。原野外实采档加明确满格夹具复现 4.501 秒损失 6.751；修复后旧失败档及 Windows 自身等待档均可重启继续，腾位后整批自动送达。储物箱剩两格时不拆分三份货。编辑器 F8E92EA1 三项、Windows `F:\CreatureFrontierBuilds\CargoPatience\Windows\CreatureFrontier.exe`（FA10A89F）五项通过，包括无注入在途恢复。详见 [采集回运](CARGO_DELIVERY.md)，非全流程重玩或图形验收。
+
 2026-12-26 修复工地满进度等待时空耗体力、重复覆盖提示。已在第 36 版真实改建途中档上增加明确的容量夹具，复现 4 秒体力损失 6.001。工人停在有效位置时保留原任务，不再冒充施工或免费恢复；饱食度仍正常下降，退料、承重与占位仍用正式结算反复核对。瞄准工地可看当前原因和背包缺口。独立恢复旧失败档或新包自己的等待档后，可正常制作腾位，自动结算一次，19 件原屋模块均保留编号与位置。Windows `F:\CreatureFrontierBuilds\HomeSettlement\Windows\CreatureFrontier.exe`（5FE1F44A）7 项通过，Editor 7A002A8C 的相应范围、失败记录、双尺寸截图和玩家操作见[工地等待与补料](CONSTRUCTION_INTERACTION.md)。存档仍为 39；不把容量夹具当作自然采集。下一步核对已有工坊回运满仓等待，以及建成后的侧院生产用途。
 
 2026-12-26 开局和旧房施工两项回归（测试修正，普通游戏规则不变）。Windows `F:\CreatureFrontierBuilds\HomeContinuity\Windows\CreatureFrontier.exe`，内部程序 SHA-256 `CEC4EC0BDE61F41807EEC4363FCB196B69328B90247188DE65DE49D871997582`。本机证据均在 `Saved/<专项>QA/20261226-时间-编号`，完整指纹和输入见对应 Run.csv、Results.csv。测试用独立 UserDir，不替换日常存档。

@@ -1,5 +1,6 @@
-param([Parameter(Mandatory=$true)][string]$ReadInputPath,[string]$BuildRoot='',[switch]$Resume,[switch]$Life,[switch]$Inspect,[switch]$RecoverFood,[switch]$Trace,[switch]$ContinueLife,[switch]$CarryLife,[switch]$Preview,[switch]$Invalid,[switch]$WorkshopStock,[switch]$WorkshopLife,[switch]$WorkshopResume,[switch]$WorkshopCargo,[switch]$WorkshopCargoResume,[switch]$WorkshopCargoUse,[switch]$WorkshopCargoInvalid,[switch]$WorkshopCargoBoundary,[switch]$WorkshopFood,[switch]$WorkshopFoodResume,[ValidateSet('960x540','1280x720')][string]$Resolution='1280x720')
+param([Parameter(Mandatory=$true)][string]$ReadInputPath,[string]$BuildRoot='',[switch]$Resume,[switch]$Life,[switch]$Inspect,[switch]$RecoverFood,[switch]$Trace,[switch]$ContinueLife,[switch]$CarryLife,[switch]$Preview,[switch]$Invalid,[switch]$WorkshopStock,[switch]$WorkshopLife,[switch]$WorkshopResume,[switch]$WorkshopCargo,[switch]$WorkshopCargoResume,[switch]$WorkshopCargoUse,[switch]$WorkshopCargoInvalid,[switch]$WorkshopCargoBoundary,[switch]$WorkshopCargoFullRead,[switch]$WorkshopFood,[switch]$WorkshopFoodResume,[ValidateSet('960x540','1280x720')][string]$Resolution='1280x720')
 $ErrorActionPreference='Stop'
+if($WorkshopCargoFullRead){$WorkshopCargoBoundary=$true}
 if($WorkshopFoodResume){$WorkshopFood=$true}
 if($WorkshopFood){
     if($Resume -or $Inspect -or $RecoverFood -or $ContinueLife -or $CarryLife -or ($Preview -and $WorkshopFoodResume) -or $Invalid -or $WorkshopStock -or $WorkshopResume -or $WorkshopCargo -or $WorkshopCargoResume -or $WorkshopCargoUse -or $WorkshopCargoInvalid -or $WorkshopCargoBoundary){throw '农业补粮整链暂仅支持独立正常来源模式，携粮恢复暂不支持图形'}
@@ -31,20 +32,16 @@ $root=Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $ReadInputPath=(Resolve-Path -LiteralPath $ReadInputPath).Path
 $module=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Binaries/Win64/CreatureFrontier.exe'}else{Join-Path $root 'Binaries/Win64/UnrealEditor-CreatureFrontier.dll'}
-$saved=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Saved'}else{Join-Path $root 'Saved'}
 $hash=Get-FrontierBuildFingerprint -LiteralPath $module;$sourceHash=Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath
 $run=Join-Path $root ('Saved/SeedPersistenceQA/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $run|Out-Null
+$userDir=Join-Path $run 'Isolated'
+$saved=Join-Path $userDir 'Saved'
 $slots=Join-Path $saved 'SaveGames';New-Item -ItemType Directory -Path $slots -Force|Out-Null
 $mutex=[Threading.Mutex]::new($false,'Local\CreatureFrontierSeedPersistenceQA')
 if(!$mutex.WaitOne(0)){$mutex.Dispose();throw '携种存读验证正在运行'}
-$protected=@();$started=$null
+$started=$null
 try{
-    foreach($name in @('SeedSupplyInput','SeedSupplyCarry','SeedSupplyDone','SeedSupplyBlocked','SeedSupplyLifeCarry','SeedSupplyLifeDone','SeedSupplyLifeBlocked','SeedSupplyBefore','SeedSupplyAfter','SeedSupplyBad')){
-        $path=Join-Path $slots ($name+'.sav');if([IO.Path]::GetFullPath($path) -eq $ReadInputPath){throw '来源必须是独立副本'}
-        $backup=Join-Path $run ($name+'-before.sav');$before=if(Test-Path $path){Get-FrontierBuildFingerprint -LiteralPath $path}else{''}
-        if($before){Copy-Item -LiteralPath $path -Destination $backup};$protected+=@{Path=$path;Backup=$backup;Hash=$before}
-    }
     Copy-Item -LiteralPath $ReadInputPath -Destination (Join-Path $slots 'SeedSupplyInput.sav')
     $log=Join-Path $run 'Persistence.log'
     $scope=if($Life){'正常取粮、实采纤维、玩家原配方制种、存箱和伙伴运输生产；不注入物资'}else{'家园副本存读夹具；首次初始化投入3测试种子，恢复不补发；非真实生产来源'}
@@ -61,15 +58,17 @@ try{
     if($WorkshopCargoUse){$scope='真实送达纤维档继续，普通跟随取消回采、实采1材料、设施备料和原伙伴编织加工，不注入物资'}
     if($WorkshopCargoInvalid){$scope='真实携纤维档的10类异常目标／互斥记录写盘拒绝，实体及完整世界快照不变'}
     if($WorkshopCargoBoundary){$scope='设施回运边界夹具：明确投入999库存，实际行走到满格设施保货、腾空后交货、取消和目标消失存读；非正常经济来源'}
+    if($WorkshopCargoFullRead){$scope='设施满仓边界档独立恢复，核对交货点及在途货物，不再注入库存，腾出3格后自动交付'}
     if($WorkshopFood){$scope='正常实采2纤维，首轮制种启动农业，次轮只备纤维，原运输伙伴从农业产出按需补粮，再制种并补回农圃；不注入物资'}
     if($WorkshopFoodResume){$scope='正常农业补粮流程自身携粮档独立恢复，不补物，继续生活口粮优先、按需备料和再次制种补圃'}
     [pscustomobject]@{BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Resume=[bool]$Resume;Life=[bool]$Life;CarryLife=[bool]$CarryLife;ContinueLife=[bool]$ContinueLife;Inspect=[bool]$Inspect;RecoverFood=[bool]$RecoverFood;Trace=[bool]$Trace;Preview=[bool]$Preview;Resolution=$Resolution;Scope=$scope}|Export-Csv (Join-Path $run 'Run.csv') -NoTypeInformation
-    $arguments=@('-CFSeedSupplyPersistence','-nullrhi','-nosound','-unattended','-nop4',('-abslog="'+$log+'"'))
+    $arguments=@('-CFSeedSupplyPersistence','-nullrhi','-nosound','-unattended','-nop4',('-UserDir="'+$userDir+'"'),('-abslog="'+$log+'"'))
     if($WorkshopCargo){$arguments+='-CFWorkshopCargoLife'}
     if($WorkshopCargoResume){$arguments+='-CFWorkshopCargoResume'}
     if($WorkshopCargoUse){$arguments+='-CFWorkshopCargoUse'}
     if($WorkshopCargoInvalid){$arguments+='-CFWorkshopCargoInvalid'}
     if($WorkshopCargoBoundary){$arguments+='-CFWorkshopCargoBoundary'}
+    if($WorkshopCargoFullRead){$arguments+='-CFWorkshopCargoFullRead'}
     if($Resume){$arguments+='-CFSeedSupplyRead'}
     if($WorkshopStock){$arguments+='-CFWorkshopStockPersistence'}
     if($Invalid){$arguments+='-CFSeedSupplyInvalid'}
@@ -101,6 +100,8 @@ try{
     if($Invalid){$marker='CF_SEED_INVALID PASS rejected=8 worldUnchanged=1'}
     if($WorkshopStock){$marker='CF_WORKSHOP_STOCK_PERSIST PASS read='+$mode+' positive=1 progress=2 invalid=8 worldUnchanged=1 legacy=1'}
     if($p.ExitCode -ne 0 -or $raw -match '\bFAIL\b|Fatal error|Assertion failed' -or !$raw.Contains($marker) -or !$raw.Contains('LogExit: Exiting.')){throw ('携种验证未通过：'+$log)}
+    $travelled=if($WorkshopCargoFullRead){0}else{1}
+    if($WorkshopCargoBoundary -and !$raw.Contains("CF_CARGO_HOLD PASS travelled=$travelled staminaStable=1 nutritionPaid=1 returning=1 carried=3")){throw '未验证满仓原地等待时的体力与饱食度'}
     if($WorkshopCargoBoundary -and !$raw.Contains('CF_WORKSHOP_CARGO_BOUNDARY PASS full=1 waited=1 delivered=1 cancelledRestore=1 removedRestore=1 fixtureStock=999')){throw '缺少设施回运保货边界证据'}
     $done=Join-Path $slots $(if($Life){'SeedSupplyLifeDone.sav'}elseif($Resume -or $RecoverFood){'SeedSupplyDone.sav'}else{'SeedSupplyCarry.sav'})
     if(!$Inspect -and !$Invalid -and (!(Test-Path $done) -or (Get-Item $done).LastWriteTimeUtc -lt $started)){throw '缺少本次新输出档'}
@@ -123,7 +124,15 @@ try{
     if((Get-FrontierBuildFingerprint -LiteralPath $module) -ne $hash -or (Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath) -ne $sourceHash){throw '程序或来源指纹变化'}
     [pscustomobject]@{Pass=$true;BuildSHA256=$hash;SourceSHA256=$sourceHash;Scope=$scope;Resume=[bool]$Resume;CarryLife=[bool]$CarryLife;Log=$log;VisualReviewRequired=[bool]$Preview}|Export-Csv (Join-Path $run 'Results.csv') -NoTypeInformation
     Write-Host ($scope+'：限定验证通过')
-}finally{try{foreach($entry in $protected){
-    if($started -and (Test-Path $entry.Path) -and (Get-Item $entry.Path).LastWriteTimeUtc -ge $started){Copy-Item -LiteralPath $entry.Path -Destination (Join-Path $run ((Split-Path $entry.Path -LeafBase)+'-generated.sav'))}
-    if($entry.Hash){Copy-Item -LiteralPath $entry.Backup -Destination $entry.Path;if((Get-FrontierBuildFingerprint -LiteralPath $entry.Path) -ne $entry.Hash){throw '原测试槽恢复失败'}}elseif(Test-Path $entry.Path){Remove-Item -LiteralPath $entry.Path}
-}}finally{$mutex.ReleaseMutex();$mutex.Dispose()}}
+}finally{
+    try{
+        if($started){
+            foreach($name in @('SeedSupplyFull','SeedSupplyCarry','SeedSupplyDone','SeedSupplyBlocked','SeedSupplyLifeCarry','SeedSupplyLifeDone','SeedSupplyLifeBlocked','SeedSupplyBefore','SeedSupplyAfter','SeedSupplyBad')){
+                $path=Join-Path $slots ($name+'.sav')
+                if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).LastWriteTimeUtc -ge $started){
+                    Copy-Item -LiteralPath $path -Destination (Join-Path $run ($name+'-generated.sav'))
+                }
+            }
+        }
+    }finally{$mutex.ReleaseMutex();$mutex.Dispose()}
+}

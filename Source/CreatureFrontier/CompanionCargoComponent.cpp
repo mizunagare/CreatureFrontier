@@ -82,25 +82,37 @@ bool UCompanionCargoComponent::TickDelivery(float DeltaSeconds,ACFPlayerCharacte
     if(!bReturning && Count()<Capacity && Node && Node->Remaining>0) return false;
     Pet->bGatheringActive=false;
     bReturning=true;
-    Pet->Stamina=FMath::Max(0.f,Pet->Stamina-DeltaSeconds*1.5f);
-    if(Pet->Stamina<=0) { Pet->bResumeWorkAfterRest=true; Pet->SetActivity(ECreatureActivity::Rest); Pet->StopNavigation(); return true; }
     Retry=FMath::Max(0.f,Retry-DeltaSeconds);
-    if(Retry>0) { Pet->StopNavigation(); return true; }
-    FHitResult Hit; FCollisionQueryParams Params(SCENE_QUERY_STAT(CargoUnload),false,Pet);
-    const bool Visible=!GetWorld()->LineTraceSingleByChannel(Hit,Pet->GetActorLocation(),Crate->GetActorLocation()+FVector(0,0,40),ECC_Visibility,Params) || Hit.GetActor()==Crate;
-    if(Pet->GetDistanceTo(Crate)<=220 && Visible)
+    UInventoryComponent* Inventory=nullptr;
+    TMap<EFrontierItem,int32> Items;
+    if(Retry<=0)bFull=false;
+    if(Retry<=0 && Pet->GetDistanceTo(Crate)<=220)
     {
-        Pet->StopNavigation(); Expires=0;
-        TMap<EFrontierItem,int32> Items;
-        for(const auto& Entry:Pet->CargoInventory->GetStacks()) if(Entry.Value>0) Items.Add(Entry.Key,Entry.Value);
-        auto* Box=Cast<AHomeModule>(Crate);
-        auto* Inventory=Box?Box->StorageInventory.Get():Cast<AWorkStation>(Crate)->CraftInventory.Get();
+        FHitResult Hit; FCollisionQueryParams Params(SCENE_QUERY_STAT(CargoUnload),false,Pet);
+        if(!GetWorld()->LineTraceSingleByChannel(Hit,Pet->GetActorLocation(),Crate->GetActorLocation()+FVector(0,0,40),ECC_Visibility,Params) || Hit.GetActor()==Crate)
+        {
+            auto* Box=Cast<AHomeModule>(Crate);
+            Inventory=Box?Box->StorageInventory.Get():Cast<AWorkStation>(Crate)->CraftInventory.Get();
+            Pet->StopNavigation(); Expires=0;
+            for(const auto& Entry:Pet->CargoInventory->GetStacks()) if(Entry.Value>0)
+            {
+                Items.Add(Entry.Key,Entry.Value);
+                if(Entry.Value>UInventoryComponent::StackLimit-Inventory->Count(Entry.Key))bFull=true;
+            }
+            if(bFull)Retry=2;
+        }
+    }
+    // 只免去到站后整批装不下的等待消耗，交付、寻路与路径重试仍按原规则计费。
+    if(!bFull)Pet->Stamina=FMath::Max(0.f,Pet->Stamina-DeltaSeconds*1.5f);
+    if(Pet->Stamina<=0) { Pet->bResumeWorkAfterRest=true; Pet->SetActivity(ECreatureActivity::Rest); Pet->StopNavigation(); return true; }
+    if(Retry>0) { Pet->StopNavigation(); return true; }
+    if(Inventory)
+    {
         if(Pet->CargoInventory->TransferTo(Inventory,Items))
         { bReturning=false; bFull=false; Hero->Feedback=TEXT("伙伴已把携带批次送入收货库存，不重复获得工作经验"); }
-        else { bFull=true; Retry=2; }
+        else { Retry=2; }
         return true;
     }
-    bFull=false;
     if(Expires==0) Expires=GetWorld()->GetTimeSeconds()+8;
     if(GetWorld()->GetTimeSeconds()>Expires) { Expires=0; Retry=2; Pet->StopNavigation(); return true; }
     const double Now=GetWorld()->GetTimeSeconds();if(Now<Pet->NextNavigationUpdate)return true;

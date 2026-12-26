@@ -154,6 +154,7 @@ struct FRun : TSharedFromThis<FRun>
     UWorld* World=nullptr; ACFPlayerCharacter* Hero=nullptr; int32 Mode=0,Phase=0; double Started=0,PhaseAt=0;
     FVector CarryStart=FVector::ZeroVector,PausePosition=FVector::ZeroVector,PartialStart=FVector::ZeroVector; FTimerHandle Timer;
     bool Loaded=true,Paused=false,Delivered=false,Avoid=false,Switched=false; FGuid OwnedId;
+    double BlockedAt=-1;float WaitingStamina=0,WaitingNutrition=0;
     void Finish(bool Passed,const TCHAR* Reason)
     {
         if(Avoid){Passed &= Switched && Phase==6;UE_LOG(LogTemp,Display,TEXT("CF_STANCE_CARGO %s switched=%d"),Passed?TEXT("PASS"):TEXT("FAIL"),Switched);}
@@ -204,11 +205,24 @@ struct FRun : TSharedFromThis<FRun>
         }
         if(Phase==1)
         {
-            if(Node->Remaining!=1 || Count!=3 || Stock!=999 || Pet->Experience!=3 || Hero->Inventory->Count(Item)!=999)
+            if(Node->Remaining!=1 || Count!=3 || Stock!=(BlockedAt<0?999:997) || Pet->Experience!=3 || Hero->Inventory->Count(Item)!=999)
             { Finish(false,TEXT("blocked/full batch changed")); return; }
             if(!Pet->Cargo->Status().Contains(TEXT("箱子已满"))) return;
             if(Pet->GetDistanceTo(Crate)>220 || FVector::Dist2D(CarryStart,Pet->GetActorLocation())<400)
             { Finish(false,TEXT("no real delivery approach")); return; }
+            if(BlockedAt<0)
+            {
+                BlockedAt=Now; WaitingStamina=Pet->Stamina; WaitingNutrition=Pet->Nutrition;
+                if(!Crate->StorageInventory->Consume(Item,2)){Finish(false,TEXT("free two only"));return;}
+                return;
+            }
+            if(!FMath::IsNearlyEqual(Pet->Stamina,WaitingStamina,.001f) || Pet->Activity!=ECreatureActivity::Work ||
+                Pet->Cargo->GetDestination()!=Crate || !Pet->Cargo->IsReturning()){Finish(false,TEXT("blocked crate effort"));return;}
+            if(Now-BlockedAt<2.5)return;
+            if(Pet->Nutrition>=WaitingNutrition){Finish(false,TEXT("blocked crate nutrition"));return;}
+            UE_LOG(LogTemp,Display,TEXT("CF_CARGO_CRATE_WAIT PASS stock=997 batch=3 seconds=%.2f stamina=%.3f nutritionLoss=%.3f"),Now-BlockedAt,Pet->Stamina,WaitingNutrition-Pet->Nutrition);
+            // 把夹具刚取走的两份原样放回，保留主人倒下时满箱冻结的原检查。
+            if(!Crate->StorageInventory->AddItem(Item,2)){Finish(false,TEXT("restore full before down"));return;}
             UGameplayStatics::ApplyDamage(Hero,500,nullptr,Pet,nullptr); PausePosition=Pet->GetActorLocation(); Phase=2; PhaseAt=Now; return;
         }
         if(Phase==2)

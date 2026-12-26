@@ -58,12 +58,28 @@ void RunSeedSupplyPersistence(UWorld* World,ACFPlayerCharacter* Hero)
         }
         if(FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCargoBoundary")))
         {
-            // 满格边界夹具明确投入999纤维；原携物、位置、资源节点和移动规则不改。
-            Target->CraftInventory->Restore({{EFrontierItem::Fiber,999}});
+            const bool FullRead=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCargoFullRead"));
+            if(!Held->GetFieldResource()){Fail(TEXT("cargo-missing-node"));return;}
+            if(FullRead)
+            {
+                const auto* Saved=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("SeedSupplyInput"),0));
+                const auto* Record=Saved?Saved->Creatures.FindByPredicate([Id](const FCreatureSaveRecord& R){return R.Id==Id;}):nullptr;
+                if(!Record || Record->DeliveryWorkshopId!=Target->PersistentId || Record->FieldResourceId!=Held->GetFieldResource()->PersistentId ||
+                    !FMath::IsNearlyEqual(Record->Stamina,Held->Stamina,.001f) || !Record->bReturningCargo ||
+                    FVector::Dist2D(Record->Transform.GetLocation(),Held->GetActorLocation())>3 || Held->GetDistanceTo(Target)>220 ||
+                    Target->CraftInventory->Count(EFrontierItem::Fiber)!=999){Fail(TEXT("cargo-wait-restore"));return;}
+            }
+            // 仅首次边界夹具填入999纤维，恢复必须读出原库存。
+            else if(!Target->CraftInventory->Restore({{EFrontierItem::Fiber,999}})){Fail(TEXT("cargo-full-fixture"));return;}
             const int32 XP=Held->Experience,Remaining=Held->GetFieldResource()->Remaining;
             const auto Bag=Hero->Inventory->GetStacks();const FVector Start=Held->GetActorLocation();
             const double Deadline=FPlatformTime::Seconds()+60;
             auto Phase=MakeShared<int32>(0);auto FullAt=MakeShared<double>(0);
+            const float TravelStart=Held->Stamina;
+            auto PreviousStamina=MakeShared<float>(TravelStart);auto PreviousLocation=MakeShared<FVector>(Start);
+            auto PaidMoving=MakeShared<float>(0);auto Restored=MakeShared<float>(0);
+            auto Arrived=MakeShared<float>(0);auto NutritionAt=MakeShared<float>(0);
+            auto Stable=MakeShared<bool>(true);
             FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([=](float)
             {
                 if(FPlatformTime::Seconds()>Deadline || !IsValid(Held) || !IsValid(Target) || Held->Experience!=XP || !Held->GetFieldResource() || Held->GetFieldResource()->Remaining!=Remaining || !Hero->Inventory->GetStacks().OrderIndependentCompareEqual(Bag)){Fail(TEXT("cargo-boundary-state"));return false;}
@@ -71,14 +87,30 @@ void RunSeedSupplyPersistence(UWorld* World,ACFPlayerCharacter* Hero)
                 if(*Phase==0)
                 {
                     if(Count!=3 || Stock!=999){Fail(TEXT("cargo-full-loss"));return false;}
+                    const float Change=*PreviousStamina-Held->Stamina;
+                    if(Change>0 && Held->Activity==ECreatureActivity::Work && FVector::Dist2D(*PreviousLocation,Held->GetActorLocation())>.01f)*PaidMoving+=Change;
+                    if(Change<0)*Restored-=Change;
+                    *PreviousStamina=Held->Stamina;*PreviousLocation=Held->GetActorLocation();
                     if(!Held->Cargo->Status().Contains(TEXT("设施库存已满")))return true;
-                    if(Held->GetDistanceTo(Target)>220 || FVector::Dist2D(Start,Held->GetActorLocation())<400){Fail(TEXT("cargo-full-no-approach"));return false;}
+                    const float Distance=FVector::Dist2D(Start,Held->GetActorLocation());
+                    if(Held->GetDistanceTo(Target)>220 || (FullRead?Distance>3:Distance<400)){Fail(TEXT("cargo-full-no-approach"));return false;}
+                    *Arrived=Held->Stamina;*NutritionAt=Held->Nutrition;
+                    UE_LOG(LogTemp,Display,TEXT("CF_CARGO_APPROACH_COST start=%.3f paidMoving=%.3f restored=%.3f arrived=%.3f dist=%.2f"),
+                        TravelStart,*PaidMoving,*Restored,*Arrived,FVector::Dist2D(Start,Held->GetActorLocation()));
+                    if(FullRead?(!FMath::IsNearlyEqual(*Arrived,TravelStart,.001f) || *Restored>0 || *PaidMoving>0):*PaidMoving<=0){Fail(TEXT("cargo-movement-cost"));return false;}
+                    if(!Hero->SaveProgress(TEXT("SeedSupplyFull"))){Fail(TEXT("cargo-full-save"));return false;}
                     *FullAt=World->GetTimeSeconds();*Phase=1;return true;
                 }
                 if(*Phase==1)
                 {
                     if(Count!=3 || Stock!=999){Fail(TEXT("cargo-full-wait-loss"));return false;}
-                    if(World->GetTimeSeconds()-*FullAt<2)return true;
+                    *Stable &= FMath::IsNearlyEqual(*Arrived,Held->Stamina,.001f) && Held->Activity==ECreatureActivity::Work &&
+                        Held->Cargo->GetDestination()==Target && Held->Cargo->IsReturning() && Held->GetDistanceTo(Target)<=220;
+                    if(World->GetTimeSeconds()-*FullAt<4.5)return true;
+                    UE_LOG(LogTemp,Display,TEXT("CF_CARGO_HOLD_OBSERVE seconds=%.3f start=%.3f arrived=%.3f end=%.3f nutritionLoss=%.3f full=%d held=%d"),
+                        World->GetTimeSeconds()-*FullAt,TravelStart,*Arrived,Held->Stamina,*NutritionAt-Held->Nutrition,Stock,Count);
+                    if(!*Stable || Held->Nutrition>=*NutritionAt){Fail(TEXT("cargo-idle-cost"));return false;}
+                    UE_LOG(LogTemp,Display,TEXT("CF_CARGO_HOLD PASS travelled=%d staminaStable=1 nutritionPaid=1 returning=1 carried=3"),FullRead?0:1);
                     if(!Target->CraftInventory->Consume(EFrontierItem::Fiber,3)){Fail(TEXT("cargo-full-free-space"));return false;}
                     *Phase=2;return true;
                 }
