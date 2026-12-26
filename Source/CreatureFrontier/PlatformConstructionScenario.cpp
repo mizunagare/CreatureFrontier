@@ -51,6 +51,7 @@ struct FPlatformBuildTest
     UWorld* World;ACFPlayerCharacter* Hero;TWeakObjectPtr<ACreatureCharacter> Pet;TWeakObjectPtr<AHomeModule> Box,Site;
     TArray<FHomeModuleRecord> Original;int32 Part=0,Phase=0,Harvested=0,Point=0;bool Mid=false,Preview=false,DeckWalked=false,PetDeck=false,Inside=false,PetInside=false,HomeEntered=false,PetHomeEntered=false;
     double Deadline=0,NextPhoto=0,PetTravel=0,HeroTravel=0,ProgressAt=0,PreviousGameTime=0,LastDelta=0,LastStep=0;FVector PreviousPet,PreviousHero,ProgressAnchor,PreviousPetVelocity,PreviousHeroVelocity;
+    double WaitingForClearance=-1;
     FString ImageRoot;TSet<FString> Photos;TWeakObjectPtr<UHomeMovementProbe> Input;
     const TArray<EHomeModuleKind> Kinds={EHomeModuleKind::Floor,EHomeModuleKind::Floor,EHomeModuleKind::Wall,EHomeModuleKind::Wall,EHomeModuleKind::Roof};
     const TArray<FVector> Places={FVector(-1200,-800,-40),FVector(-1200,-400,-40),FVector(-1400,-400,-30),FVector(-1000,-400,-30),FVector(-1200,-400,280)};
@@ -67,8 +68,9 @@ struct FPlatformBuildTest
     bool End(bool Pass,const TCHAR* Reason)
     {
         if(Input.IsValid())Input->Direction=FVector::ZeroVector;
+        const FString Feedback=Hero->Feedback;
         if(!Pass){const bool Saved=Hero->SaveProgress(TEXT("PlatformBlocked"));UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_DIAGNOSTIC saved=%d step=%.2f delta=%.4f speed=%.1f mode=%d collision=%d tick=%d health=%.1f"),Saved,LastStep,LastDelta,Pet.IsValid()?Pet->GetVelocity().Size():-1.,Pet.IsValid()?static_cast<int32>(Pet->GetCharacterMovement()->MovementMode):-1,Pet.IsValid() && Pet->GetActorEnableCollision(),Pet.IsValid() && Pet->IsActorTickEnabled(),Pet.IsValid()?Pet->Health:-1.);}
-        UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_BUILD %s reason=%s part=%d phase=%d material=%d heroTravel=%.1f petTravel=%.1f hero=%s pet=%s feedback=%s"),Pass?TEXT("PASS"):TEXT("FAIL"),Reason,Part,Phase,Hero->Inventory->Count(EFrontierItem::Material),HeroTravel,PetTravel,*Hero->GetActorLocation().ToString(),Pet.IsValid()?*Pet->GetActorLocation().ToString():TEXT("无"),*Hero->Feedback);
+        UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_BUILD %s reason=%s part=%d phase=%d material=%d heroTravel=%.1f petTravel=%.1f hero=%s pet=%s feedback=%s"),Pass?TEXT("PASS"):TEXT("FAIL"),Reason,Part,Phase,Hero->Inventory->Count(EFrontierItem::Material),HeroTravel,PetTravel,*Hero->GetActorLocation().ToString(),Pet.IsValid()?*Pet->GetActorLocation().ToString():TEXT("无"),*Feedback);
         FPlatformMisc::RequestExitWithStatus(false,Pass?0:1);return false;
     }
     bool Photo(const TCHAR* Name)
@@ -97,7 +99,8 @@ struct FPlatformBuildTest
     {int32 Result=38;for(int32 Index=0;Index<Part;++Index)Result-=UHomeModuleDefinition::LoadDefault(Kinds[Index])->MaterialCost;return Result;}
     bool Queue()
     {
-        ObserveSite();Hero->HomeBuilding->Selected=Kinds[Part];
+        if(Part==0)ObserveSite();
+        Hero->HomeBuilding->Selected=Kinds[Part];
         const FGuid Parent=Part<2?FGuid():Find(1)->PersistentId;
         Site=Hero->HomeBuilding->QueueAt(FTransform(FRotator(0,Part==2 || Part==3?90:0,0),Places[Part]),Parent);
         if(!Site.IsValid() || Site->PaidMaterials!=0)return false;
@@ -155,7 +158,14 @@ struct FPlatformBuildTest
             {
                 const auto Slot=Part==0?TEXT("PlatformFloorMid"):TEXT("PlatformRoofMid");
                 if(!Hero->SaveProgress(Slot))return End(false,TEXT("mid-save"));Mid=true;
-                UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_MID PASS version=%d part=%d carried=3 paid=0"),FrontierCurrentSaveVersion,Part);
+                const auto* MidSave=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot,0));
+                if(!MidSave || MidSave->FormatVersion!=FrontierCurrentSaveVersion ||
+                    !MidSave->HomeModules.ContainsByPredicate([this](const FHomeModuleRecord& M)
+                    {return M.Id==Site->PersistentId && M.bUnderConstruction && M.PaidMaterials==0 && M.ConstructionCrateId==Box->PersistentId;}) ||
+                    !MidSave->Creatures.ContainsByPredicate([this](const FCreatureSaveRecord& C)
+                    {return C.Id==Pet->PersistentId && C.ConstructionModuleId==Site->PersistentId && C.CargoItems.FindRef(EFrontierItem::Material)==3;}))
+                    return End(false,TEXT("mid-snapshot"));
+                UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_MID PASS version=%d part=%d carried=3 paid=0"),MidSave->FormatVersion,Part);
             }
             if(Site->bUnderConstruction)return true;
             if(Site->PaidMaterials!=Site->Definition->MaterialCost || Pet->Construction->GetSite() || Pet->Cargo->Count()!=0)return End(false,TEXT("completion"));
@@ -169,7 +179,47 @@ struct FPlatformBuildTest
             else {Phase=2;return true;}
         }
         if(Phase==2)
-        {++Part;if(!Queue())return End(false,TEXT("next-queue"));Phase=1;if(Part==4)Photo(TEXT("RoofPending"));return true;}
+        {
+            ++Part;
+            ObserveSite();
+            Hero->HomeBuilding->Selected=Kinds[Part];
+            Phase=6;
+        }
+        if(Phase==6)
+        {
+            // 上一块完工时工人可能仍在下一块范围内。只观察正常预览校验，
+            // 地块腾空之前不下单，不能反复派工、挪动伙伴或忽略碰撞。
+            const auto* Floor=Part<2?nullptr:Find(1);
+            if(Part>=2 && !Floor)return End(false,TEXT("parent"));
+            const auto Transform=FTransform(FRotator(0,Part==2 || Part==3?90:0,0),Places[Part]);
+            if(Pet->Activity!=ECreatureActivity::Follow || Pet->Construction->GetSite() || Pet->Cargo->Count()!=0 ||
+                Box->StorageInventory->Count(EFrontierItem::Material)!=Unspent() || Hero->Inventory->Count(EFrontierItem::Material)!=0 ||
+                HomeLayout::Collect(World).Num()!=19+Part)return End(false,TEXT("between-parts"));
+            FString Why;
+            if(!Hero->HomeBuilding->ValidatePlacement(Transform,Floor?Floor->PersistentId:FGuid(),Why,true))
+            {
+                if(WaitingForClearance<0)
+                {
+                    WaitingForClearance=World->GetTimeSeconds();
+                    UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_OCCUPIED part=%d worker=%s reason=%s"),Part,*P.ToString(),*Why);
+                }
+                if(!Why.Contains(TEXT("生物占位")) || World->GetTimeSeconds()-WaitingForClearance>5)
+                {
+                    UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_DENIED part=%d reason=%s"),Part,*Why);
+                    return End(false,TEXT("next-placement"));
+                }
+                return true;
+            }
+            if(WaitingForClearance>=0)
+            {
+                UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_CLEAR PASS part=%d waited=%.3f worker=%s stock=%d"),Part,World->GetTimeSeconds()-WaitingForClearance,*P.ToString(),Unspent());
+                WaitingForClearance=-1;
+            }
+            if(!Queue())return End(false,TEXT("next-queue"));
+            Phase=1;
+            if(Part==4)Photo(TEXT("RoofPending"));
+            return true;
+        }
         if(Phase==3)
         {
             Observer(FVector(-1500,-800,40.15));Face(FVector(-1200,-800,60));ProgressAt=World->GetTimeSeconds();Phase=5;return true;
@@ -204,7 +254,11 @@ struct FPlatformBuildTest
             if(!DeckWalked || !PetDeck || !Inside || !PetInside || !HomeEntered || !PetHomeEntered || HeroTravel<1800 || PetTravel<1500 || !Hero->SaveProgress(TEXT("PlatformDone")) || !Hero->LoadProgress(TEXT("PlatformDone")) || !Bind())return End(false,TEXT("life-save"));
             const auto Records=HomeLayout::Collect(World);if(Records.Num()!=24 || Hero->Inventory->Count(EFrontierItem::Material)!=0 || Hero->Inventory->Count(EFrontierItem::Seeds)!=1 || Hero->Inventory->Count(EFrontierItem::Food)!=0 || Box->StorageInventory->Count(EFrontierItem::Material)!=0)return End(false,TEXT("done-state"));
             for(const auto& Old:Original){const auto* Now=Records.FindByPredicate([&](const FHomeModuleRecord& R){return R.Id==Old.Id;});if(!Now || Now->Definition!=Old.Definition || Now->FloorId!=Old.FloorId || !Now->Transform.Equals(Old.Transform,.01) || Now->PaidMaterials!=Old.PaidMaterials)return End(false,TEXT("original-house"));}
-            UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_LIFE PASS version=%d modules=24 retained=19 floor=1 roof=1 hero=1 pet=1 home=1 petHome=1 material=0 seeds=1 food=0 bond=9"),FrontierCurrentSaveVersion);return End(true,TEXT("complete"));
+            const auto* Done=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("PlatformDone"),0));
+            if(!Done || Done->FormatVersion!=FrontierCurrentSaveVersion || Done->HomeModules.Num()!=24 ||
+                Done->HomeModules.ContainsByPredicate([](const FHomeModuleRecord& R){return R.bUnderConstruction;}))
+                return End(false,TEXT("completed-snapshot"));
+            UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_LIFE PASS version=%d modules=24 retained=19 floor=1 roof=1 hero=1 pet=1 home=1 petHome=1 material=0 seeds=1 food=0 bond=9"),Done->FormatVersion);return End(true,TEXT("complete"));
         }
         return true;
     }
@@ -226,7 +280,28 @@ void RunPlatformConstructionScenario(UWorld* World,ACFPlayerCharacter* Hero,bool
     if(State->Original.Num()!=19 || Source->Facilities.Num()!=2 || Hero->Inventory->Count(EFrontierItem::Material)!=(Read?0:5)){State->End(false,TEXT("original"));return;}
     State->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFPlatformPreview"));State->ImageRoot=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("PlatformPreview")/FGuid::NewGuid().ToString(EGuidFormats::Digits));
     if(State->Preview){IFileManager::Get().MakeDirectory(*State->ImageRoot,true);UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_PREVIEW_ROOT %s"),*State->ImageRoot);}
-    if(Read)
+    if(Read && FParse::Param(FCommandLine::Get(),TEXT("CFPlatformOccupiedRead")))
+    {
+        // 直接从旧版下一块地板被跟随伙伴占用的失败现场继续，不重排任何角色。
+        auto* Built=State->Find(0);
+        const auto* Worker=Source->Creatures.FindByPredicate([&](const FCreatureSaveRecord& C){return C.Id==State->Pet->PersistentId;});
+        State->Part=1;
+        Hero->HomeBuilding->Selected=State->Kinds[1];
+        FString Why;
+        if(!Built || Built->bUnderConstruction || Built->PaidMaterials!=8 || State->Find(1) || !Worker ||
+            !Hero->GetActorLocation().Equals(Source->PlayerTransform.GetLocation(),.01) || !Position.Equals(Worker->Transform.GetLocation(),.01) ||
+            State->Pet->Construction->GetSite() || State->Pet->Cargo->Count()!=0 || State->Pet->Activity!=ECreatureActivity::Follow ||
+            State->Box->StorageInventory->Count(EFrontierItem::Material)!=30 || Source->HomeModules.Num()!=20 ||
+            Hero->HomeBuilding->ValidatePlacement(FTransform(State->Places[1]),FGuid(),Why,true) || !Why.Contains(TEXT("生物占位")))
+        {
+            UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_SNAPSHOT_DENIED worker=%s reason=%s"),*Position.ToString(),*Why);
+            State->End(false,TEXT("occupied-input"));return;
+        }
+        State->WaitingForClearance=World->GetTimeSeconds();
+        State->Phase=6;
+        UE_LOG(LogTemp,Display,TEXT("CF_PLATFORM_OCCUPIED_RESTORE PASS version=%d part=1 paid=8 stock=30 retained=19 worker=%s reason=%s"),Source->FormatVersion,*Position.ToString(),*Why);
+    }
+    else if(Read)
     {
         for(int32 Index=0;Index<State->Places.Num();++Index)if(auto* Module=State->Find(Index);Module && Module->bUnderConstruction){State->Part=Index;State->Site=Module;}
         if(!State->Site.IsValid() || (State->Part!=0 && State->Part!=4) || State->Pet->Construction->GetSite()!=State->Site.Get() || State->Pet->Cargo->Count()!=3){State->End(false,TEXT("restore"));return;}

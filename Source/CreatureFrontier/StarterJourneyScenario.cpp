@@ -55,11 +55,17 @@ struct FStarterJourney : FJourneyMovementQA
     TMap<FGuid,FVector> WildPositions;
     bool Joined=false;
     int32 SourceRemaining=0;
-    double WildTravel=0;
+    double WildTravel=0,ApproachStart=0;
+    bool WalkCloser()
+    {
+        const auto P=Pet->GetActorLocation();
+        return Plan(P+(Hero->GetActorLocation()-P).GetSafeNormal2D()*150,0);
+    }
     bool End(bool Pass,const TCHAR* Reason)
     {
+        const FString Feedback=Hero->Feedback;
         if(Input.IsValid())Input->Direction=FVector::ZeroVector;CFInputQA::Release(Hero,EKeys::LeftShift);if(!Pass)Hero->SaveProgress(TEXT("StarterJourneyBlocked"));
-        UE_LOG(LogTemp,Display,TEXT("CF_STARTER_JOURNEY %s reason=%s phase=%d heroTravel=%.1f petTravel=%.1f wildTravel=%.1f hero=%s pet=%s feedback=%s"),Pass?TEXT("PASS"):TEXT("FAIL"),Reason,Phase,HeroTravel,PetTravel,WildTravel,*Hero->GetActorLocation().ToString(),Pet.IsValid()?*Pet->GetActorLocation().ToString():TEXT("none"),*Hero->Feedback);
+        UE_LOG(LogTemp,Display,TEXT("CF_STARTER_JOURNEY %s reason=%s phase=%d heroTravel=%.1f petTravel=%.1f wildTravel=%.1f hero=%s pet=%s feedback=%s"),Pass?TEXT("PASS"):TEXT("FAIL"),Reason,Phase,HeroTravel,PetTravel,WildTravel,*Hero->GetActorLocation().ToString(),Pet.IsValid()?*Pet->GetActorLocation().ToString():TEXT("none"),*Feedback);
         FPlatformMisc::RequestExitWithStatus(false,Pass?0:1);return false;
     }
     bool Tick()
@@ -81,17 +87,31 @@ struct FStarterJourney : FJourneyMovementQA
         {
             if(World->GetTimeSeconds()-At<.2 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
             if(Read){if(!Plan(Bench->GetActorLocation()+FVector(210,-180,40),3))return End(false,TEXT("return-path"));return true;}
-            if(!Plan(Pet->GetActorLocation()+FVector(-190,0,0),0))return End(false,TEXT("approach-path"));return true;
+            ApproachStart=World->GetTimeSeconds();
+            if(!WalkCloser())return End(false,TEXT("approach-path"));
+            return true;
         }
+        if((Phase==0 || Phase==1) && (World->GetTimeSeconds()-ApproachStart>12 || Pet->PersistentId!=PetId))
+            return End(false,TEXT("approach-lost"));
         if(Phase==0 || Phase==3)
         {
+            // 野生生物可能向玩家走来。松开移动输入自然停步，避免穿过目标。
+            if(Phase==0 && FVector::Dist(H,P)<=170)Point=Route.Num();
             const int32 Result=Move();if(Result<0)return End(false,TEXT("walk-blocked"));if(!Result)return true;Phase=Phase==0?1:4;At=World->GetTimeSeconds();return true;
         }
         if(Phase==1)
         {
+            // 每次停步或截图后重新观察；保持正常生态，不在距离外尝试分享。
+            if(Hero->GetDistanceTo(Pet.Get())>225)
+            {
+                UE_LOG(LogTemp,Display,TEXT("CF_STARTER_APPROACH movingTargetDistance=%.1f food=3"),Hero->GetDistanceTo(Pet.Get()));
+                if(!WalkCloser())return End(false,TEXT("follow-path"));
+                return true;
+            }
             Face(P);if(Hero->TraceCreature()!=Pet.Get() || Hero->GetObjectiveProgress(0)!=1){if(World->GetTimeSeconds()-At>5)return End(false,TEXT("observe"));return true;}
             if(Photo(TEXT("Approach"),P))return true;
             if(!CFInputQA::Press(Hero,EKeys::N) || Hero->GetObjectives().Claimed!=1 || Hero->Inventory->Count(EFrontierItem::CaptureDevice)!=7)return End(false,TEXT("discover-reward"));
+            UE_LOG(LogTemp,Display,TEXT("CF_STARTER_OFFER pet=%s distance=%.1f"),*PetId.ToString(),Hero->GetDistanceTo(Pet.Get()));
             if(!CFInputQA::Press(Hero,EKeys::J) || Pet->Tamer!=Hero->GetController() || Pet->PersistentId!=PetId || Pet->Health!=Pet->GetMaxHealth() || Pet->BondPoints!=3 || Hero->Inventory->Count(EFrontierItem::Food)!=0)return End(false,TEXT("join"));Joined=true;
             if(!CFInputQA::Press(Hero,EKeys::N) || Hero->GetObjectives().Claimed!=2 || Hero->Inventory->Count(EFrontierItem::Material)!=18 || !Hero->SaveProgress(TEXT("StarterJourneyMid")))return End(false,TEXT("join-reward"));
             UE_LOG(LogTemp,Display,TEXT("CF_STARTER_JOIN PASS input=1 foodPaid=3 material=18 capture=7 samePet=1"));Photo(TEXT("Joined"),P);Phase=2;return true;
@@ -126,7 +146,9 @@ struct FStarterJourney : FJourneyMovementQA
             if(HeroTravel<(Read?700:1200) || !Hero->SaveProgress(TEXT("StarterJourneyDone")) || !Hero->LoadProgress(TEXT("StarterJourneyDone")))return End(false,TEXT("save"));
             Pet.Reset();for(TActorIterator<ACreatureCharacter> It(World);It;++It)if(It->PersistentId==PetId)Pet=*It;
             if(!Pet.IsValid() || !Hero->GetActorLocation().Equals(H,.01) || !Pet->GetActorLocation().Equals(P,.01) || Hero->Health!=HP || Pet->Health!=PHP || Hero->GetObjectives().Claimed!=3 || Hero->Inventory->Count(EFrontierItem::Material)!=33 || Hero->Inventory->Count(EFrontierItem::Food)!=0 || Pet->BondPoints!=3)return End(false,TEXT("restore"));
-            UE_LOG(LogTemp,Display,TEXT("CF_STARTER_LIFE PASS version=38 positionRetained=1 claimed=3 material=33 food=0 ecology=3"));return End(true,TEXT("complete"));
+            const auto* Done=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("StarterJourneyDone"),0));
+            if(!Done || Done->FormatVersion!=FrontierCurrentSaveVersion || Pet->Tamer!=Hero->GetController())return End(false,TEXT("save-identity"));
+            UE_LOG(LogTemp,Display,TEXT("CF_STARTER_LIFE PASS version=%d positionRetained=1 claimed=3 material=33 food=0 ecology=3"),Done->FormatVersion);return End(true,TEXT("complete"));
         }
         return true;
     }
@@ -149,7 +171,8 @@ void RunStarterJourneyScenario(UWorld* World,ACFPlayerCharacter* Hero,bool Read)
     if(Read)
     {
         const auto* Snapshot=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("StarterJourneyInput"),0));const auto* Partner=Snapshot?Snapshot->Creatures.FindByPredicate([&](const FCreatureSaveRecord& R){return R.Id==S->PetId;}):nullptr;
-        if(!Partner || Snapshot->FormatVersion!=38 || !Hero->GetActorLocation().Equals(Snapshot->PlayerTransform.GetLocation(),.01) || !S->Pet->GetActorLocation().Equals(Partner->Transform.GetLocation(),.01)){S->End(false,TEXT("input-position"));return;}
+        if(!Partner || Snapshot->FormatVersion<38 || Snapshot->FormatVersion>FrontierCurrentSaveVersion || !Hero->GetActorLocation().Equals(Snapshot->PlayerTransform.GetLocation(),.01) || !S->Pet->GetActorLocation().Equals(Partner->Transform.GetLocation(),.01)){S->End(false,TEXT("input-position"));return;}
+        UE_LOG(LogTemp,Display,TEXT("CF_STARTER_INPUT version=%d pet=%s"),Snapshot->FormatVersion,*S->PetId.ToString());
     }
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFStarterJourneyPreview"));if(S->Preview){S->Root=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("StarterJourneyPreview")/FGuid::NewGuid().ToString(EGuidFormats::Digits));IFileManager::Get().MakeDirectory(*S->Root,true);UE_LOG(LogTemp,Display,TEXT("CF_STARTER_PREVIEW_ROOT %s"),*S->Root);}
     UE_LOG(LogTemp,Display,TEXT("CF_STARTER_SOURCE PASS read=%d defaultSupplies=%d pet=%s"),Read,!Read,*S->PetId.ToString());

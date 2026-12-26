@@ -6,6 +6,10 @@ if($Dodge -and !$Melee){throw '跳跃应对专项必须接在完整共同近战�
 if($Melee -and (!$Flank -or !$CombatTrace -or $Resume)){throw '近战整合仅用于开启追踪的完整北侧接敌链；中途恢复不重复攻击'}
 if($CombatTrace -and !$Flank){throw '战斗结算追踪仅用于真实绕行接敌或自身中途恢复'}
 $projectRoot=Split-Path $PSScriptRoot -Parent
+$header=Get-Content -LiteralPath (Join-Path $projectRoot 'Source/CreatureFrontier/FrontierSaveGame.h') -Raw -Encoding UTF8
+$versionMatch=[regex]::Match($header,'(?m)^inline\s+constexpr\s+int32\s+FrontierCurrentSaveVersion\s*=\s*(\d+)\s*;')
+if(!$versionMatch.Success){throw '无法核对当前存档版本'}
+$version=[int]$versionMatch.Groups[1].Value
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 if($ReadInputPath){$ReadInputPath=(Resolve-Path -LiteralPath $ReadInputPath).Path}
 if(([int][bool]$Farm+[int][bool]$Prepare+[int][bool]$Scout+[int][bool]$Rescue+[int][bool]$Recovery+[int][bool]$Flank) -gt 1){throw '农业、装备、接敌、救援、恢复与绕行模式不能同时指定'}
@@ -15,23 +19,19 @@ if($Resume -and !$Farm -and !$Prepare -and !$Scout -and !$Recovery -and !$Flank)
 $readMode=if($Farm -or $Prepare -or $Scout -or $Recovery -or $Flank){[bool]$Resume}else{[bool]$ReadInputPath}
 $prefix=if($Flank){'StarterFlank'}elseif($Recovery){'StarterRecovery'}elseif($Rescue){'StarterRescue'}elseif($Scout){'StarterScout'}elseif($Prepare){'StarterPrep'}elseif($Farm){'StarterFarm'}else{'StarterJourney'}
 $module=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Binaries/Win64/CreatureFrontier.exe'}else{Join-Path $projectRoot 'Binaries/Win64/UnrealEditor-CreatureFrontier.dll'}
-$saved=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Saved'}else{Join-Path $projectRoot 'Saved'}
 $hash=Get-FrontierBuildFingerprint -LiteralPath $module;$sourceHash=if($ReadInputPath){Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath}else{''}
 $run=Join-Path $projectRoot ('Saved/'+$prefix+'QA/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $run|Out-Null
-$protected=@();$started=$null;$log=Join-Path $run 'StarterJourney.log'
+$userDir=Join-Path $run 'Isolated'
+$saved=Join-Path $userDir 'Saved'
+$started=$null;$log=Join-Path $run 'StarterJourney.log'
 $mutex=[Threading.Mutex]::new($false,'Local\CreatureFrontierStarterJourneyQA')
 if(!$mutex.WaitOne(0)){$mutex.Dispose();throw '正常开局旅程专项正在运行'}
 try{
     $slots=Join-Path $saved 'SaveGames';New-Item -ItemType Directory -Path $slots -Force|Out-Null
-    foreach($name in @(($prefix+'Input'),($prefix+'Mid'),($prefix+'Done'),($prefix+'Blocked'))){
-        $path=Join-Path $slots ($name+'.sav');if($path -eq $ReadInputPath){throw '恢复输入必须是独立副本'}
-        $backup=Join-Path $run ($name+'-before.sav');$before=if(Test-Path $path){Get-FrontierBuildFingerprint -LiteralPath $path}else{''}
-        if($before){Copy-Item -LiteralPath $path -Destination $backup};$protected+=@{Path=$path;Backup=$backup;Hash=$before}
-    }
     if($ReadInputPath){Copy-Item -LiteralPath $ReadInputPath -Destination (Join-Path $slots ($prefix+'Input.sav'))}
     $flag='-CF'+$prefix+$(if($readMode){'Read'}else{'Test'})
-    $arguments=@($flag,'-nullrhi','-nosound','-unattended','-nop4',('-abslog="'+$log+'"'))
+    $arguments=@($flag,'-nullrhi','-nosound','-unattended','-nop4',('-UserDir="'+$userDir+'"'),('-abslog="'+$log+'"'))
     if($CombatTrace){$arguments+='-CFCombatTrace'}
     if($Melee){$arguments+='-CFStarterFlankMelee'}
     if($Dodge){$arguments+='-CFStarterFlankDodge'}
@@ -48,8 +48,15 @@ try{
     if(!$p.WaitForExit($timeout)){$p.Kill();$p.WaitForExit();throw '开局旅程超时'}
     $raw=Get-Content -LiteralPath $log -Raw
     if($p.ExitCode -ne 0 -or $raw -match '\bFAIL\b|Fatal error|Assertion failed' -or !$raw.Contains('LogExit: Exiting.')){throw ('开局旅程失败：'+$log)}
-    $markers=@('CF_STARTER_SOURCE PASS','CF_STARTER_RESOURCE PASS sourcePaid=3 experience=3','CF_STARTER_PRODUCTION PASS materialPaid=0 produced=3 rewards=24 material=33 claimed=3','CF_STARTER_LIFE PASS version=38 positionRetained=1 claimed=3 material=33 food=0 ecology=3','CF_STARTER_JOURNEY PASS reason=complete')
-    if(!$ReadInputPath){$markers+='CF_STARTER_JOIN PASS input=1 foodPaid=3 material=18 capture=7 samePet=1'}
+    $markers=@('CF_STARTER_SOURCE PASS','CF_STARTER_RESOURCE PASS sourcePaid=3 experience=3','CF_STARTER_PRODUCTION PASS materialPaid=0 produced=3 rewards=24 material=33 claimed=3',"CF_STARTER_LIFE PASS version=$version positionRetained=1 claimed=3 material=33 food=0 ecology=3",'CF_STARTER_JOURNEY PASS reason=complete')
+    if(!$ReadInputPath){
+        $markers+='CF_STARTER_JOIN PASS input=1 foodPaid=3 material=18 capture=7 samePet=1'
+        $offer=[regex]::Matches($raw,'CF_STARTER_OFFER pet=([0-9a-fA-F-]+) distance=([\d.]+)')
+        if($offer.Count -ne 1 -or [double]$offer[0].Groups[2].Value -gt 250 -or !$raw.Contains('CF_STARTER_SOURCE PASS read=0 defaultSupplies=1 pet='+$offer[0].Groups[1].Value)){throw '未对同一只野生生物在有效距离内单次分享'}
+    }elseif($prefix -eq 'StarterJourney'){
+        $mid=[regex]::Match($raw,'CF_STARTER_INPUT version=(\d+) pet=([0-9a-fA-F-]+)')
+        if(!$mid.Success -or [int]$mid.Groups[1].Value -lt 38 -or [int]$mid.Groups[1].Value -gt $version -or !$raw.Contains('CF_STARTER_SOURCE PASS read=1 defaultSupplies=0 pet='+$mid.Groups[2].Value) -or $raw.Contains('CF_STARTER_OFFER')){throw '未恢复受支持的开局中途档与原伙伴，或重复分享'}
+    }
     if($Farm){
         $markers=@('CF_STARTER_FARM_SOURCE PASS','CF_STARTER_FARM_SEEDS PASS foodPaid=1 fiberPaid=1 seeds=3 input=1','CF_STARTER_FARM_ASSIGN PASS input=1 seedsStored=2 seedsRetained=1 samePet=1','CF_STARTER_FARM_HARVEST PASS farmFood=2 experience=5 claimed=4 medicine=3','CF_STARTER_FARM_LIFE PASS version=38 positionRetained=1 material=13 food=2 storedFood=0 seeds=1 claimed=4','CF_STARTER_FARM PASS reason=complete')
         if(!$readMode){$markers+=@('CF_STARTER_FARM_BUILD PASS input=1 paid=18 material=13','CF_STARTER_FARM_GATHER PASS fiber=1 nodePaid=1 input=1')}
@@ -118,7 +125,13 @@ try{
     if($Recovery){Write-Host '真实返家来源的伙伴休息、实际采料、制作补药和玩家治疗存读通过；图形仍须目视，不代表再次战斗通过'}elseif($Rescue){Write-Host '真实倒地来源的药品救援、有限补给支援、避战返家及存读通过；图形仍须目视，不代表首领击败'}elseif($Scout){Write-Host '真实来源接敌撤离、家园补给保留与存读通过；图形仍须目视，不代表首领击败或倒地救援通过'}elseif($Prepare){Write-Host '真实农业档的装备制作、原料守恒、准备提示与存读通过；不证明首领战斗通过'}elseif($Farm -and $readMode){Write-Host '自身采纤维中途档恢复、返基地制种、伙伴两次收获及第四项领奖通过'}elseif($Farm){Write-Host '真实开局档经原预览建圃、实际采纤维、制种、伙伴两次收获及第四项领奖通过；图形仍须目视'}elseif($ReadInputPath){Write-Host '自身结交中途档独立恢复、实际返基地生产、第三项领奖和存读通过；农业段仍待继续'}else{Write-Host '正常默认补给下实际走近、结交、返基地生产和前三项奖励通过；农业段仍待继续'}
 }finally{
     try{
-        if($started){foreach($entry in $protected){if((Test-Path $entry.Path) -and (Get-Item $entry.Path).LastWriteTimeUtc -ge $started){Copy-Item -LiteralPath $entry.Path -Destination (Join-Path $run ((Split-Path $entry.Path -LeafBase)+'-generated.sav'))}}}
-        foreach($entry in $protected){if($entry.Hash){Copy-Item -LiteralPath $entry.Backup -Destination $entry.Path;if((Get-FrontierBuildFingerprint -LiteralPath $entry.Path) -ne $entry.Hash){throw '原开局旅程测试槽恢复失败'}}elseif(Test-Path $entry.Path){Remove-Item -LiteralPath $entry.Path}}
+        if($started){
+            foreach($suffix in @('Mid','Done','Blocked')){
+                $path=Join-Path $slots ($prefix+$suffix+'.sav')
+                if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).LastWriteTimeUtc -ge $started){
+                    Copy-Item -LiteralPath $path -Destination (Join-Path $run ($prefix+$suffix+'-generated.sav'))
+                }
+            }
+        }
     }finally{$mutex.ReleaseMutex();$mutex.Dispose()}
 }
