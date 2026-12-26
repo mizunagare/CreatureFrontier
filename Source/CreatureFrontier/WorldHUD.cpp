@@ -1,4 +1,5 @@
 #include "CFHUD.h"
+#include "TransportReach.h"
 #include "FrontierChinese.h"
 #include "CFPlayerCharacter.h"
 #include "CreatureCharacter.h"
@@ -121,7 +122,10 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
     else if(auto* Site=Player->TraceFacility())
     {
         Audit.Context=Site->RequiredSpecialty==EWorkSpecialty::Farming?EFrontierHUDContext::Garden:Site->IsFoodStore()?EFrontierHUDContext::FoodStore:EFrontierHUDContext::Facility;
-        Rows.Add({Site->RequiredSpecialty==EWorkSpecialty::Farming?TEXT("农圃"):Site->RequiredSpecialty==EWorkSpecialty::Transport?TEXT("运输站"):TEXT("工作设施"),Blue});
+        const auto Type=Site->RequiredSpecialty;
+        const TCHAR* Name=Type==EWorkSpecialty::Farming?TEXT("农圃"):Type==EWorkSpecialty::Transport?TEXT("运输站"):
+            Type==EWorkSpecialty::Feeding?TEXT("食槽"):Type==EWorkSpecialty::Crafting?TEXT("制作台"):TEXT("工作设施");
+        Rows.Add({Name,Blue});
         if(Site->RequiredSpecialty==EWorkSpecialty::Transport)
         {
             Rows.Add({TEXT("取种补圃；粮食先补食槽，再按制作委托缺口备料"),Green,2});
@@ -133,7 +137,10 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
         if(Site->RequiredSpecialty==EWorkSpecialty::Farming)Rows.Add({Site->Crop->Status(),Green,3});
         if(Site->bPlayerBuilt && Site->RequiredSpecialty==EWorkSpecialty::Crafting)
         {
+            if(Site->CraftInventory && Site->CraftInventory->Count(EFrontierItem::Seeds)>0)
+                Rows.Add({FString::Printf(TEXT("台内种子 %d | 派伙伴到运输站送种"),Site->CraftInventory->Count(EFrontierItem::Seeds)),Green,1});
             Rows.Add({Site->CraftStatus(),Green,3});
+            Rows.Add({TransportReach::Describe(GetWorld(),Site->GetActorLocation()),Yellow,2});
             Rows.Add({TEXT("V 选择采集收货点，再瞄资源按E派工\n收货存入此设施；施工仍需选材料箱"),Yellow,2});
         }
         Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});

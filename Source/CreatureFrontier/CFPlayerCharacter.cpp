@@ -643,7 +643,10 @@ void ACFPlayerCharacter::CommandWork()
     {
         auto* Workshop=TraceFacility();
         if(!Workshop || !Workshop->bPlayerBuilt || Workshop->RequiredSpecialty!=EWorkSpecialty::Crafting){Feedback=TEXT("请瞄准自建制作设施，按E查看设施库存");return;}
-        ToggleBackpack();if(!Storage->OpenWorkshop(Workshop))ToggleBackpack();return;
+        // 仅在真正进入库存时离开背包。失败沿用库存拒绝原因，并保留当前配方和页码。
+        bBackpackOpen=false;
+        if(!Storage->OpenWorkshop(Workshop))bBackpackOpen=true;
+        return;
     }
     if(auto* ConstructionSite=AHomeModule::TraceConstruction(this))
     {
@@ -691,7 +694,7 @@ void ACFPlayerCharacter::CommandWork()
     for (TActorIterator<ACreatureCharacter> It(GetWorld()); It; ++It)
         if (IsCommandTarget(*It) && It->Health > 0.0f)
         { It->CancelFieldResource(); It->WorkSite = Site; It->SetActivity(ECreatureActivity::Work); ++Count; }
-    Feedback = FString::Printf(TEXT("已指派%d位伙伴：%s（%s）。专长匹配时工作更快"),Count,
+    Feedback = FString::Printf(TEXT("已指派%d位伙伴：%s（%s）\n专长匹配时工作更快"),Count,
         *FrontierChinese::Specialty(Site->RequiredSpecialty),AimedFacility?TEXT("瞄准设施"):TEXT("就近设施"));
 }
 

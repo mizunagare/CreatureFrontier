@@ -1,0 +1,68 @@
+param(
+    [Parameter(Mandatory)][string]$BuildRoot,
+    [Parameter(Mandatory)][ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs
+)
+$ErrorActionPreference='Stop'
+. (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
+$qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
+$BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
+$launcher=Join-Path $BuildRoot 'CreatureFrontier.exe'
+$exe=Join-Path $BuildRoot 'CreatureFrontier/Binaries/Win64/CreatureFrontier.exe'
+$buildHash=Get-FrontierBuildFingerprint $exe
+$demo=Join-Path (Split-Path $BuildRoot -Parent) 'PatioDemo'
+if((Split-Path $BuildRoot -Leaf) -ne 'Windows' -or !(Test-Path -LiteralPath $launcher -PathType Leaf)){throw '需要完整的 Windows 开发包'}
+if(Test-Path -LiteralPath $demo){throw '已有试玩进度，拒绝覆盖'}
+$chapters=@(
+    @{Folder='PatioMoved';Title='01 制作台搬入侧院，向内挪一格'},
+    @{Folder='PatioWorking';Title='02 伙伴制种中，接手派工'},
+    @{Folder='PatioSeeds';Title='03 种子在路上，观察收获'},
+    @{Folder='PatioHarvest';Title='04 收获入仓，进屋取粮'},
+    @{Folder='PatioDinner';Title='05 粮食在背包，继续自由生活'}
+)
+# 核对同一构建、五段正常来源及输出相接；受阻诊断档不能做成试玩入口。
+$previous=$null
+for($i=0;$i -lt $chapters.Count;++$i){
+    $dir=Join-Path $qa $Runs[$i]
+    $rows=@(Import-Csv -LiteralPath (Join-Path $dir 'Results.csv'))
+    $result=$rows[0]
+    if($rows.Count -ne 1 -or $result.Pass -ne 'True' -or $result.BuildSHA256 -ne $buildHash -or !$result.BuildRoot -or
+       (Resolve-Path -LiteralPath $result.BuildRoot).ProviderPath -ne $BuildRoot -or
+       $result.QuickLoad -ne 'True' -or $result.Patio -ne 'True' -or $result.PatioRange -ne 'False' -or
+       $result.PatioBlocked -ne 'False' -or $result.Entrance -ne 'False' -or $result.Resume -ne 'False' -or
+       $result.PatioProduce -ne ($i -gt 0).ToString() -or $result.PatioWorking -ne ($i -eq 2).ToString() -or
+       $result.PatioSeeds -ne ($i -eq 3).ToString() -or $result.PatioHarvest -ne ($i -eq 4).ToString()){
+        throw ('构建或阶段不符：'+$Runs[$i])
+    }
+    if((Get-FrontierBuildFingerprint $result.Source) -ne $result.SourceSHA256 -or
+       ($previous -and ($result.Source -ne $previous.File -or $result.SourceSHA256 -ne $previous.Hash))){
+        throw '使用的不是上一阶段的原始输出'
+    }
+    $chapter=$chapters[$i]
+    $chapter.File=Join-Path $dir ($chapter.Folder+'-generated.sav')
+    $chapter.Hash=$result.OutputSHA256
+    if((Get-FrontierBuildFingerprint $chapter.File) -ne $chapter.Hash){throw '存档副本指纹不符'}
+    $previous=$chapter
+}
+$shell=New-Object -ComObject WScript.Shell
+New-Item -Path $demo -ItemType Directory | Out-Null
+foreach($scene in $chapters){
+    $userDir=Join-Path $demo $scene.Folder
+    $slots=Join-Path $userDir 'Saved/SaveGames'
+    New-Item -ItemType Directory -Path $slots | Out-Null
+    $copy=Join-Path $slots 'FrontierSlot.sav'
+    [IO.File]::Copy($scene.File,$copy,$false)
+    if((Get-FrontierBuildFingerprint $copy) -ne $scene.Hash){throw '演示存档核对失败'}
+    $path=Join-Path $demo ($scene.Title+'.lnk')
+    $arguments='-UserDir="'+$userDir+'"'
+    $link=$shell.CreateShortcut($path)
+    $link.TargetPath=$launcher
+    $link.WorkingDirectory=$BuildRoot
+    $link.Arguments=$arguments
+    $link.Description='进入游戏按 F9、回车、Esc。F5 仅覆盖本演示副本。'
+    $link.Save()
+    $check=$shell.CreateShortcut($path)
+    if($check.TargetPath -ne $launcher -or $check.Arguments -ne $arguments -or $check.WorkingDirectory -ne $BuildRoot){
+        throw '快捷方式核对失败'
+    }
+    [pscustomobject]@{Entry=$path;Save=$copy;SHA256=$scene.Hash;Build=$buildHash}
+}

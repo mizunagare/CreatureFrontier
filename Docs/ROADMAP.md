@@ -1,5 +1,7 @@
 # 开发路线
 
+2026-12-26 侧院制种、运粮与共同生活：搬迁提示运输距离，背包打不开库存时保留配方与原因；制作工人可绕过挡路的静止主人。原完工档→内移制作台→实采补料→加工存读→玩家改派携种→农工照料→两只伙伴各吃一份→进屋取一份，五进程接续和旧受阻档分别通过。编辑器 C5C29E12、Windows `F:\CreatureFrontierBuilds\PatioHarvest\Windows\CreatureFrontier.exe`（0FED3EA4）各 6 项、各检查 13 帧，Windows 另过 5 项回归。可从旁边 PatioDemo 的 03 入口观察。见 [侧院开工，收粮回家](PATIO_HARVEST.md)。仅限原型场景，非自动轮岗、长期连续生产或真人验收。
+
 2026-12-26 修复带委托搬出加工区后可保存却无法读档的问题。基地配方统一检查水平 8 米，搬迁前提示库存缺口，写入拒绝异常委托且原槽可读。编辑器 AC9E9C28 三项、Windows `F:\CreatureFrontierBuilds\WorkshopSafeguard\Windows\CreatureFrontier.exe`（2CFAA3F3）六项通过，各检查 7 帧；侧院实档搬迁保留委托、1 纤维和原屋。未验证侧院后续生产，不自动修复历史损坏档。见 [设施搬迁](FACILITY_MOVE.md)。
 
 2026-12-26 修复设施建造／搬迁门前误拒：与读档统一用真实台面检查门扇净空，不再重复乘缩放。原留空 72 厘米处由误拒转为允许；侵入 28 厘米仍拒，转向后余 22 厘米可用。编辑器 497BFA7D 与 Windows `F:\CreatureFrontierBuilds\DoorClearance\Windows\CreatureFrontier.exe`（DEA070F7）同一组逻辑夹具通过，后者另过门开关、存读、通行七进程。未改变碰撞体和存档。见 [设施搬迁](FACILITY_MOVE.md)。

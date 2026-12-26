@@ -50,7 +50,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
     FVector BlockedWorker;
     bool EntranceTrace=false;
     double NextCrateTrace=0;
-    bool Courtyard=false,PatioLife=false;
+    bool Courtyard=false,PatioLife=false,Production=false;
     bool Restoring=false;
     bool ShiftHeld=false;
     bool Carried=false;
@@ -535,11 +535,11 @@ struct FWorkshopExpansion : FJourneyMovementQA
         UE_LOG(LogTemp,Display,TEXT("CF_PATIO_SOURCE bench=%s id=%s pose=%s yaw=%.1f bag=%s stock=%s farm=%s brush=%d/%.1f stone=%d/%.1f xp=%d/%d"),
             *GetNameSafe(Craft.Get()),*CraftId.ToString(),*OldBench.GetLocation().ToString(),OldBench.Rotator().Yaw,*UCraftingCatalog::FormatItems(Bag),
             *UCraftingCatalog::FormatItems(Workshop),*Farm->GetActorLocation().ToString(),Brush->Remaining,Brush->RegrowRemaining,Stone->Remaining,Stone->RegrowRemaining,Pet->Experience,Farmer->Experience);
-        if(Pet->Experience!=24 || Farmer->Experience!=44 || Pet->Cargo->Count()!=0 ||
+        if(!Production && (Pet->Experience!=24 || Farmer->Experience!=44 || Pet->Cargo->Count()!=0 ||
            Hero->Inventory->Count(Material)!=0 || Crate->StorageInventory->Count(Material)!=0 ||
            Craft->CraftInventory->Count(EFrontierItem::Fiber)!=1 || Craft->CraftInventory->Count(EFrontierItem::Food)!=0 ||
            Craft->CraftInventory->Count(EFrontierItem::Seeds)!=0 || Farm->Crop->IsOccupied() || Farm->StoredFood!=0 ||
-           Pet->Activity!=ECreatureActivity::Follow || Pet->WorkSite || !Craft->CraftRecipeId.IsNone())return Finish(false,TEXT("patio-source"));
+           Pet->Activity!=ECreatureActivity::Follow || Pet->WorkSite || !Craft->CraftRecipeId.IsNone()))return Finish(false,TEXT("patio-source"));
         InitialHealth=Hero->Health;
         LastH=Hero->GetActorLocation();LastP=Pet->GetActorLocation();LastFarmer=Farmer->GetActorLocation();
         VelocityH=Hero->GetVelocity();VelocityP=Pet->GetVelocity();VelocityFarmer=Farmer->GetVelocity();
@@ -676,6 +676,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
             Face(Invalid);
             Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
             if(Photo(TEXT("Rejected"),Invalid))return true;
+            if(!Hero->Building->GetHint().Contains(TEXT("设施不能叠放")))return Finish(false,TEXT("stacking-hint"));
             if(!CFInputQA::Action(Hero,TEXT("Attack"),EKeys::LeftMouseButton) || !Hero->Building->IsRelocating() ||
                 !Craft->GetActorTransform().Equals(OldBench,.1) || !CFInputQA::Press(Hero,EKeys::B) || Hero->Building->IsActive())
                 return Finish(false,TEXT("patio-reject-cancel"));
@@ -705,6 +706,12 @@ struct FWorkshopExpansion : FJourneyMovementQA
                 return Finish(false,TEXT("patio-preview"));
             }
             if(Photo(TEXT("Patio"),Aim))return true;
+            if(!Hero->Building->GetHint().Contains(TEXT("超出运输站")))
+            {
+                UE_LOG(LogTemp,Display,TEXT("CF_PATIO_REACH unexpected=%s"),*Hero->Building->GetHint());
+                return Finish(false,TEXT("post-distance-hint"));
+            }
+            UE_LOG(LogTemp,Display,TEXT("CF_PATIO_POST PASS heightMatters=1 outside=1"));
             if(!CFInputQA::Action(Hero,TEXT("Attack"),EKeys::LeftMouseButton) || Hero->Building->IsActive() ||
                !Craft.IsValid() || !Craft->GetActorTransform().Equals(Patio(),.1) ||
                !HomeLayout::SupportsFacility(Craft->GetActorTransform(),HomeLayout::Collect(World)))
@@ -1011,15 +1018,18 @@ struct FWorkshopExpansion : FJourneyMovementQA
         }
     }
 };
+
+#include "PatioProductionScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FWorkshopExpansion>();
+    auto S=MakeShared<FPatioProduction>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
     S->PatioLife=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLife"));
+    S->Production=S->PatioLife && FParse::Param(FCommandLine::Get(),TEXT("CFPatioProduce"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
     if(S->Preview)
@@ -1028,6 +1038,6 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         if(!IFileManager::Get().MakeDirectory(*S->Root,true)){S->Finish(false,TEXT("preview-directory"));return;}
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
-    if(!S->Start())return;
-    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->PatioLife?S->PatioTick():S->Courtyard?S->YardTick():S->Tick();}));
+    if(!S->Start() || (S->Production && !S->Init()))return;
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->Production?S->TickProduction():S->PatioLife?S->PatioTick():S->Courtyard?S->YardTick():S->Tick();}));
 }

@@ -31,7 +31,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
     WorkDetourSite.Reset();
     // 设施中心不是站立点；限制垂直投影，避免选择同一水平位置上方的屋顶。
     bool Found=false,CharacterBlocked=false;FVector Best=FVector::ZeroVector;double BestLength=DBL_MAX;
-    struct FBlockedStand{const ACreatureCharacter* Peer;FVector Goal;double Length;};
+    struct FBlockedStand{const ACharacter* Peer;FVector Goal;double Length;};
     TArray<FBlockedStand> BlockedStands;
     for(int32 Index=0;Index<8;++Index)
     {
@@ -66,7 +66,11 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
                         const bool EmptyFarmWait=Peer && Peer->Activity==ECreatureActivity::Work && IsValid(Peer->WorkSite) && Peer->WorkSite->RequiredSpecialty==EWorkSpecialty::Farming && !Peer->WorkSite->Crop->IsOccupied() && Peer->GetDistanceTo(Peer->WorkSite)<=220;
                         const bool ManualRest=Peer && Peer->Activity==ECreatureActivity::Rest && !Peer->bResumeWorkAfterRest;
                         if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_PATH_BLOCKER self=%s blocker=%s emptyFarm=%d manualRest=%d"),*GetName(),*GetNameSafe(Body),EmptyFarmWait,ManualRest);
-                        if(Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
+                        // 制作台旁刚完成派工的主人常处于最短路上；仅为静止的本人寻找可安全走通的侧路。
+                        if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
+                           Tamer && Body==Tamer->GetPawn() && Body->GetVelocity().Size2D()<10)
+                            BlockedStands.Add({Body,Projected.Location,Length});
+                        else if(Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
                         {BlockedStands.Add({Peer,Projected.Location,Length});}
                         break;
                     }
@@ -80,6 +84,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         if(auto* FarmOwner=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;FarmOwner)
         {
             if(FarmOwner->Feedback==TEXT("农圃接近通道被角色占用，请让开通路；伙伴保留原工作"))FarmOwner->Feedback=TEXT("农圃通路已恢复，伙伴继续原工作");
+            else if(FarmOwner->Feedback==TEXT("制作台通路被占，请侧移让路；伙伴保留委托"))FarmOwner->Feedback=TEXT("制作台通路已恢复，伙伴继续加工");
             else if(FarmOwner->Feedback==TEXT("休息设施通道被角色占用，请让开通路；伙伴保留原指令"))FarmOwner->Feedback=TEXT("休息设施通路已恢复，伙伴继续前往");
         }
         NextFarmBlockHint=0;
@@ -95,12 +100,14 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         {
             WorkDetourSite=Site;WorkDetourGoal=Detour;WorkDetourExpires=Now+6;
             if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_REST_DETOUR actor=%s blocker=%s goal=%s stand=%s"),*GetName(),*GetNameSafe(Stand.Peer),*Detour.ToString(),*Stand.Goal.ToString());
+            if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")) && Tamer && Stand.Peer==Tamer->GetPawn())
+                UE_LOG(LogTemp,Display,TEXT("CF_CRAFT_OWNER_DETOUR worker=%s goal=%s"),*PersistentId.ToString(),*Detour.ToString());
             NavigateTo(Detour,15);return;
         }
         // 无安全接近通道时保留原指令，让开后按原更新继续。
         auto* FarmOwner=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;
         if(CharacterBlocked && FarmOwner && Now>=NextFarmBlockHint)
-        {FarmOwner->Feedback=Activity==ECreatureActivity::Rest?TEXT("休息设施通道被角色占用，请让开通路；伙伴保留原指令"):TEXT("农圃接近通道被角色占用，请让开通路；伙伴保留原工作");NextFarmBlockHint=Now+5;}
+        {FarmOwner->Feedback=Activity==ECreatureActivity::Rest?TEXT("休息设施通道被角色占用，请让开通路；伙伴保留原指令"):Site->RequiredSpecialty==EWorkSpecialty::Crafting?TEXT("制作台通路被占，请侧移让路；伙伴保留委托"):TEXT("农圃接近通道被角色占用，请让开通路；伙伴保留原工作");NextFarmBlockHint=Now+5;}
         StopNavigation();NextNavigationUpdate=Now+(BlockedStands.Num()>0?1:.4);
     }
 }

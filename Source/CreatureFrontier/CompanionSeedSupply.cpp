@@ -2,6 +2,7 @@
 #include "CFPlayerCharacter.h"
 #include "HomeModule.h"
 #include "WorkStation.h"
+#include "TransportReach.h"
 #include "FarmCropComponent.h"
 #include "InventoryComponent.h"
 #include "CompanionCargoComponent.h"
@@ -90,7 +91,7 @@ bool ACreatureCharacter::TickSeedSupply()
     auto FailedRecently=[this,Now](const AActor* Actor){return FailedSeedSupplyTarget.Get()==Actor && Now<SeedSupplyRetryUntil;};
     AWorkStation* Farm=nullptr;float BestFarm=MAX_flt;
     for(TActorIterator<AWorkStation> It(GetWorld());It;++It)
-        if(!It->IsActorBeingDestroyed() && !FailedRecently(*It) && It->RequiredSpecialty==EWorkSpecialty::Farming && It->GetDistanceTo(WorkSite)<=1000 &&
+        if(!It->IsActorBeingDestroyed() && !FailedRecently(*It) && It->RequiredSpecialty==EWorkSpecialty::Farming && It->GetDistanceTo(WorkSite)<=TransportReach::Radius &&
             (CarriedSeeds>0?It->Crop->Seeds<30:It->Crop->Seeds==0) && GetDistanceTo(*It)<BestFarm)
         {Farm=*It;BestFarm=GetDistanceTo(*It);}
     if(!Farm){SeedSupplyTarget.Reset();if(CarriedSeeds>0){StopNavigation();HaulRetry=2;return true;}return false;}
@@ -100,11 +101,11 @@ bool ACreatureCharacter::TickSeedSupply()
         AActor* Source=nullptr;float Best=MAX_flt;
         for(TActorIterator<AHomeModule> It(GetWorld());It;++It)
             if(!It->IsActorBeingDestroyed() && !FailedRecently(*It) && !It->bPreview && !It->bStaged && !It->bUnderConstruction &&
-                It->GetKind()==EHomeModuleKind::Storage && It->GetDistanceTo(WorkSite)<=1000 &&
+                It->GetKind()==EHomeModuleKind::Storage && It->GetDistanceTo(WorkSite)<=TransportReach::Radius &&
                 It->StorageInventory->Count(EFrontierItem::Seeds)>0 && GetDistanceTo(*It)<Best)
             {Source=*It;Best=GetDistanceTo(*It);}
         for(TActorIterator<AWorkStation> It(GetWorld());It;++It)
-            if(auto* Stock=SeedStock(*It);Stock && !FailedRecently(*It) && It->GetDistanceTo(WorkSite)<=1000 &&
+            if(auto* Stock=SeedStock(*It);Stock && !FailedRecently(*It) && It->GetDistanceTo(WorkSite)<=TransportReach::Radius &&
                 Stock->Count(EFrontierItem::Seeds)>0 && GetDistanceTo(*It)<Best)
             {Source=*It;Best=GetDistanceTo(*It);}
         if(!Source){SeedSupplyTarget.Reset();return false;}

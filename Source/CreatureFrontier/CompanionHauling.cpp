@@ -1,5 +1,6 @@
 #include "CreatureCharacter.h"
 #include "WorkStation.h"
+#include "TransportReach.h"
 #include "EngineUtils.h"
 #include "CompanionCargoComponent.h"
 #include "CFPlayerCharacter.h"
@@ -32,13 +33,13 @@ bool ACreatureCharacter::TickHauling(float DeltaSeconds)
     auto* Hero=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;
     int32 Meals=0,Residents=0;
     for(TActorIterator<AWorkStation> It(GetWorld());It;++It)
-        if(!It->IsActorBeingDestroyed() && It->RequiredSpecialty==EWorkSpecialty::Feeding && It->GetDistanceTo(WorkSite)<=1000)Meals+=It->StoredFood;
+        if(!It->IsActorBeingDestroyed() && It->RequiredSpecialty==EWorkSpecialty::Feeding && It->GetDistanceTo(WorkSite)<=TransportReach::Radius)Meals+=It->StoredFood;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
-        if(It->Health>0 && It->Disposition==ECreatureDisposition::Tamed && It->Tamer==Tamer && It->GetDistanceTo(WorkSite)<=1000)++Residents;
+        if(It->Health>0 && It->Disposition==ECreatureDisposition::Tamed && It->Tamer==Tamer && It->GetDistanceTo(WorkSite)<=TransportReach::Radius)++Residents;
     // 每次选址和交货都重算口粮；不抽取食槽已有库存，不持久化过期的加工需求。
     const bool PantryReady=Meals>=FMath::Max(1,Residents);
     auto Demand=[&](AWorkStation* Target){return PantryReady?Target->CraftFoodDemand(Hero):0;};
-    auto CanReceive=[&](AWorkStation* Target){return !Target->IsActorBeingDestroyed() && !FailedFoodTargets.Contains(Target) && Target->GetDistanceTo(WorkSite)<=1000 &&
+    auto CanReceive=[&](AWorkStation* Target){return !Target->IsActorBeingDestroyed() && !FailedFoodTargets.Contains(Target) && Target->GetDistanceTo(WorkSite)<=TransportReach::Radius &&
         ((Target->RequiredSpecialty==EWorkSpecialty::Feeding && Target->StoredFood<30) || Demand(Target)>0);};
     auto* Site=HaulTarget.Get();
     if(Site && (GetWorld()->GetTimeSeconds()>HaulExpires || GetDistanceTo(WorkSite)>1800 ||
@@ -61,7 +62,7 @@ bool ACreatureCharacter::TickHauling(float DeltaSeconds)
         if(!Site)for(TActorIterator<AWorkStation> It(GetWorld());It;++It)
         {
             const bool Match=CarriedFood>0 ? It->RequiredSpecialty==EWorkSpecialty::Feeding && It->StoredFood<30 : It->RequiredSpecialty==EWorkSpecialty::Farming && It->StoredFood>0;
-            if(Match && It->GetDistanceTo(WorkSite)<=1000 && GetDistanceTo(*It)<Best) { Site=*It; Best=GetDistanceTo(*It); }
+            if(Match && It->GetDistanceTo(WorkSite)<=TransportReach::Radius && GetDistanceTo(*It)<Best) { Site=*It; Best=GetDistanceTo(*It); }
         }
         if(!Site) { HaulRetry=2; Park(); return true; }
         HaulTarget=Site; HaulExpires=GetWorld()->GetTimeSeconds()+8;

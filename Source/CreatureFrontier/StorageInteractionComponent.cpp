@@ -53,7 +53,7 @@ bool UStorageInteractionComponent::CanAccessWorkshop(const AWorkStation* Worksho
 bool UStorageInteractionComponent::OpenWorkshop(AWorkStation* Workshop)
 {
     auto* Hero=Cast<ACFPlayerCharacter>(GetOwner());
-    if(!CanAccessWorkshop(Workshop)){if(Hero)Hero->Feedback=TEXT("设施库存：需要3米内自建制作设施，关闭其他面板并保持通路可见");return false;}
+    if(!CanAccessWorkshop(Workshop)){if(Hero)Hero->Feedback=TEXT("请走到自建制作台中心3米内\n瞄准台面，保持视线无遮挡");return false;}
     Hero->CancelMeleeAttack();Target.Reset();WorkshopTarget=Workshop;Selection=0;
     Hero->Feedback=TEXT("设施库存 | 回车存 | 退格取 | E关闭");return true;
 }

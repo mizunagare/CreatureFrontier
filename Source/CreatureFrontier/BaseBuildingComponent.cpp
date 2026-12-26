@@ -6,6 +6,7 @@
 #include "Camera/CameraComponent.h"
 #include "InventoryComponent.h"
 #include "WorkStation.h"
+#include "TransportReach.h"
 #include "CreatureCharacter.h"
 #include "Engine/StaticMeshActor.h"
 #include "Engine/StaticMesh.h"
@@ -185,6 +186,8 @@ bool UBaseBuildingComponent::UpdatePlacement()
     const double Yaw=bManualFacilityRotation?FacilityYaw:FMath::GridSnap(static_cast<double>(Hero->GetControlRotation().Yaw),90.0);
     Placement = FTransform(FRotator(0,Yaw,0),Position,FVector(2,1,.7));
     bValid = ValidatePlacement(Placement,Status);
+    if(!bValid && Cast<AWorkStation>(Hit.GetActor()))
+        Status=TEXT("设施不能叠放，请瞄准地面或地板");
     if (Preview) { Preview->SetActorTransform(Placement); Preview->SetActorHiddenInGame(false); }
     if (PreviewMaterial) PreviewMaterial->SetVectorParameterValue(TEXT("Tint"),bValid ? FLinearColor(.08f,.8f,.15f) : FLinearColor(.9f,.04f,.02f));
     return bValid;
@@ -261,13 +264,15 @@ void UBaseBuildingComponent::Dismantle()
 FString UBaseBuildingComponent::GetHint() const
 {
     if(bHomeMode) return CastChecked<ACFPlayerCharacter>(GetOwner())->HomeBuilding->GetHint();
+    const bool Receives=Selected==EWorkSpecialty::Crafting || Selected==EWorkSpecialty::Farming || Selected==EWorkSpecialty::Feeding;
+    const FString Advice=bValid && Receives?TEXT("\n")+TransportReach::Describe(GetWorld(),Placement.GetLocation()):FString();
     if(bRelocating)
     {
         const FString Base=FString::Printf(TEXT("搬迁 %s | 9旋转 | 左键确认 | B取消\n保留库存、委托和指派，不消耗材料"),*FrontierChinese::Specialty(Selected));
         const auto* Site=RelocatingStation.Get();
         const FString Order=Site && !Site->CraftRecipeId.IsNone()?TEXT("\n")+Site->CraftStatus():FString();
-        return Base+Order+TEXT("\n")+Status;
+        return Base+Order+TEXT("\n")+Status+Advice;
     }
     return FString::Printf(TEXT("设施 %s（%d材料）| V 选择 | 8 房屋\n9 旋转 | 朝向%d（%s）| Insert搬迁\n%s"),
-        *FrontierChinese::Specialty(Selected),GetCost(Selected),FMath::RoundToInt(FRotator::ClampAxis(Placement.Rotator().Yaw)),bManualFacilityRotation?TEXT("手动"):TEXT("随视角"),*Status);
+        *FrontierChinese::Specialty(Selected),GetCost(Selected),FMath::RoundToInt(FRotator::ClampAxis(Placement.Rotator().Yaw)),bManualFacilityRotation?TEXT("手动"):TEXT("随视角"),*Status)+Advice;
 }
