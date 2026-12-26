@@ -91,6 +91,16 @@ void ACFGameMode::BeginPlay()
             if(!It->bHasHabitat){It->bHasHabitat=true;It->HabitatHome=Origin;}
         }
     SeedFrontierResources(GetWorld());
+    if(FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopExpansionSupply")))
+    {
+        FTimerHandle Start;
+        GetWorldTimerManager().SetTimer(Start,[this]()
+        {
+            if(auto* Hero=Cast<ACFPlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0)))
+                RunWorkshopExpansionScenario(GetWorld(),Hero);
+        },1.f,false);
+        return;
+    }
     if(FParse::Param(FCommandLine::Get(),TEXT("CFSeedSupplyLife")))
     {FTimerHandle Start;GetWorldTimerManager().SetTimer(Start,[this](){extern void RunSeedSupplyLife(UWorld*,ACFPlayerCharacter*);if(auto* Hero=Cast<ACFPlayerCharacter>(UGameplayStatics::GetPlayerCharacter(this,0)))RunSeedSupplyLife(GetWorld(),Hero);},1.f,false);return;}
     if(FParse::Param(FCommandLine::Get(),TEXT("CFHomeSupplyTest")) || FParse::Param(FCommandLine::Get(),TEXT("CFHomeSupplyRead")))

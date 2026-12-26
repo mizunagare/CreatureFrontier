@@ -22,3 +22,4 @@ public:
 };
 void RunHomeScenario(UWorld* World,ACFPlayerCharacter* Hero,int32 Mode=0,bool UseGatheredStock=false);
 void RunHomeWindowScenario(UWorld* World,ACFPlayerCharacter* Hero);
+void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero);

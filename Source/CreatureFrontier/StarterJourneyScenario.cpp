@@ -1,4 +1,5 @@
 #include "ConstructionScenario.h"
+#include "JourneyMovementQA.h"
 #include "CFPlayerCharacter.h"
 #include "CFGameMode.h"
 #include "CreatureCharacter.h"
@@ -48,44 +49,18 @@
 namespace
 {
 // 从原地图与新玩家默认补给开始；不重置库存、生成伙伴或冻结野生生态。
-struct FStarterJourney
+struct FStarterJourney : FJourneyMovementQA
 {
-    UWorld* World;ACFPlayerCharacter* Hero;TWeakObjectPtr<ACreatureCharacter> Pet;TWeakObjectPtr<AWorkStation> Bench;
-    TWeakObjectPtr<UHomeMovementProbe> Input;TArray<FVector> Route;TMap<FGuid,FVector> WildPositions;
-    FGuid PetId;FString Root;TSet<FString> Photos;bool Read=false,Preview=false,Joined=false;int32 Phase=-1,Point=0,SourceRemaining=0;
-    double Deadline=0,At=0,ShotUntil=0,ProgressAt=0,LastTime=0,HeroTravel=0,PetTravel=0,WildTravel=0,NextDiagnostic=0;
-    FVector LastH,LastP,VelocityH,VelocityP,Anchor;
-    void Face(FVector Target)
-    {const auto R=(Target-Hero->FirstPersonCamera->GetComponentLocation()).Rotation();Hero->SetActorRotation(FRotator(0,R.Yaw,0));Hero->GetController()->SetControlRotation(R);Hero->FirstPersonCamera->SetWorldRotation(R);}
-    bool Photo(const TCHAR* Name,FVector Target)
-    {if(!Preview || Photos.Contains(Name))return false;Photos.Add(Name);Face(Target);FScreenshotRequest::RequestScreenshot(Root/(FString(Name)+TEXT(".png")),false,false);ShotUntil=FPlatformTime::Seconds()+.2;return true;}
+    TWeakObjectPtr<AWorkStation> Bench;
+    TMap<FGuid,FVector> WildPositions;
+    bool Joined=false;
+    int32 SourceRemaining=0;
+    double WildTravel=0;
     bool End(bool Pass,const TCHAR* Reason)
     {
         if(Input.IsValid())Input->Direction=FVector::ZeroVector;CFInputQA::Release(Hero,EKeys::LeftShift);if(!Pass)Hero->SaveProgress(TEXT("StarterJourneyBlocked"));
         UE_LOG(LogTemp,Display,TEXT("CF_STARTER_JOURNEY %s reason=%s phase=%d heroTravel=%.1f petTravel=%.1f wildTravel=%.1f hero=%s pet=%s feedback=%s"),Pass?TEXT("PASS"):TEXT("FAIL"),Reason,Phase,HeroTravel,PetTravel,WildTravel,*Hero->GetActorLocation().ToString(),Pet.IsValid()?*Pet->GetActorLocation().ToString():TEXT("none"),*Hero->Feedback);
         FPlatformMisc::RequestExitWithStatus(false,Pass?0:1);return false;
-    }
-    bool Plan(FVector Goal,int32 Next)
-    {
-        auto* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);FNavLocation Ground;
-        if(!Nav || !Nav->ProjectPointToNavigation(Goal,Ground,FVector(60,60,160)))return false;
-        auto* Path=UNavigationSystemV1::FindPathToLocationSynchronously(World,Hero->GetActorLocation(),Ground.Location,Hero);
-        if(!Path || !Path->IsValid() || Path->IsPartial() || Path->PathPoints.Num()<2)return false;
-        Route=Path->PathPoints;Point=1;Anchor=Hero->GetActorLocation();ProgressAt=World->GetTimeSeconds();Phase=Next;return CFInputQA::Press(Hero,EKeys::LeftShift);
-    }
-    int32 Move()
-    {
-        const auto Here=Hero->GetActorLocation();while(Point<Route.Num() && FVector::Dist2D(Here,Route[Point])<16)++Point;
-        if(Point==Route.Num()){Input->Direction=FVector::ZeroVector;if(Hero->GetVelocity().Size2D()>3)return 0;CFInputQA::Release(Hero,EKeys::LeftShift);return 1;}
-        const auto D=(Route[Point]-Here).GetSafeNormal2D();Input->Direction=D;Face(Here+D*500+FVector(0,0,64));
-        if(FVector::Dist2D(Here,Anchor)>20){Anchor=Here;ProgressAt=World->GetTimeSeconds();}return World->GetTimeSeconds()-ProgressAt>5?-1:0;
-    }
-    bool Motion(const ACharacter* Pawn,FVector Before,FVector Velocity,double Delta) const
-    {
-        const auto* M=Pawn->GetCharacterMovement();const auto P=Pawn->GetActorLocation();
-        return M && Delta>=0 && FMath::IsFinite(Delta) && !P.ContainsNaN() && Pawn->GetActorEnableCollision() && M->MovementMode!=MOVE_None &&
-            FVector::Dist2D(Before,P)<=FMath::Max(static_cast<double>(M->GetMaxSpeed()),Velocity.Size2D())*Delta+3 &&
-            FMath::Abs(P.Z-Before.Z)<=FMath::Max(FMath::Abs(Pawn->GetVelocity().Z),FMath::Abs(Velocity.Z))*Delta+.5*FMath::Abs(World->GetGravityZ())*Delta*Delta+M->MaxStepHeight+3;
     }
     bool Tick()
     {
