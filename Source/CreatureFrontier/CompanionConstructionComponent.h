@@ -12,6 +12,7 @@ public:
     bool Assign(AHomeModule* Site,AHomeModule* Crate,ACFPlayerCharacter* Hero);
     void Cancel();
     AHomeModule* GetSite() const;
+    const FString& GetFinishWaitReason() const { return FinishWaitReason; }
     bool IsWorking() const { return bWorking; }
     uint32 GetApproachSearchCount() const { return ApproachSearchCount; }
     bool TickWork(float DeltaSeconds,ACFPlayerCharacter* Hero);
@@ -19,6 +20,9 @@ public:
 private:
     bool Reach(AActor* Target) const;
     void Approach(AActor* Target);
+    void TryFinish(AHomeModule* Site,ACFPlayerCharacter* Hero);
+    FString FinishWaitReason;
+    double NextFinishCheck=0;
     TWeakObjectPtr<AHomeModule> Goal;
     TWeakObjectPtr<AActor> ApproachTarget;
     FVector ApproachPoint=FVector::ZeroVector;

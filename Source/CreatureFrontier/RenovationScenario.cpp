@@ -210,6 +210,10 @@ struct FRenovationTest
 }
 void RunRenovationScenario(UWorld* World,ACFPlayerCharacter* Hero,bool Read)
 {
+    if(Read && FParse::Param(FCommandLine::Get(),TEXT("CFFinishWait")))
+    {
+        RunRenovationFinishScenario(World,Hero);return;
+    }
     auto State=MakeShared<FRenovationTest>();State->World=World;State->Hero=Hero;State->Deadline=FPlatformTime::Seconds()+160;
     const auto* Source=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("RenovationInput"),0));
     if(!Source || (Read?(Source->FormatVersion<36 || Source->FormatVersion>FrontierCurrentSaveVersion):Source->FormatVersion!=34) || !Hero->LoadProgress(TEXT("RenovationInput")) || !State->Bind() || Source->HomeModules.Num()!=19 || Source->Facilities.Num()!=2 || State->PetId!=FGuid(0x1209AAFE,0x4D5C4544,0x1D65AF94,0x1B0435D1)) {State->Finish(false,TEXT("source"));return;}

@@ -9,24 +9,20 @@ $width=[int]$Matches[1];$height=[int]$Matches[2];if($width -lt 960 -or $width -g
 $projectRoot=Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $module=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier\Binaries\Win64\CreatureFrontier.exe'}else{Join-Path $projectRoot 'Binaries\Win64\UnrealEditor-CreatureFrontier.dll'}
-$saved=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier\Saved'}else{Join-Path $projectRoot 'Saved'}
 $hash=Get-FrontierBuildFingerprint -LiteralPath $module
 $inputHash='';if($ReadInputPath){$ReadInputPath=(Resolve-Path -LiteralPath $ReadInputPath).Path;$inputHash=Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath}
 $run=Join-Path $projectRoot ('Saved\ConstructionQA\'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Path $run | Out-Null
-$log=Join-Path $run 'Construction.log';$protected=@()
+$userDir=Join-Path $run 'Isolated'
+$saved=Join-Path $userDir 'Saved'
+$log=Join-Path $run 'Construction.log';$started=$null
 $mutex=[Threading.Mutex]::new($false,'Local\CreatureFrontierConstructionQA')
 if(!$mutex.WaitOne(0)){$mutex.Dispose();throw '施工专项正在运行'}
 try{
     $slotRoot=Join-Path $saved 'SaveGames';New-Item -ItemType Directory -Path $slotRoot -Force | Out-Null
-    foreach($name in @('ConstructionInput','ConstructionMid','ConstructionRest','ConstructionDone','ConstructionShortage','ConstructionBad','ConstructionCancelled','ConstructionHomeMid','ConstructionHomeDone')){
-        $path=Join-Path $slotRoot ($name+'.sav');if($ReadInputPath -and $path -eq $ReadInputPath){throw '输入必须是独立副本，不能使用会被恢复的测试槽本身'}
-        $backup=Join-Path $run ($name+'-before.sav');$before=if(Test-Path -LiteralPath $path){Get-FrontierBuildFingerprint -LiteralPath $path}else{''}
-        if($before){Copy-Item -LiteralPath $path -Destination $backup};$protected+=@{Path=$path;Backup=$backup;Hash=$before}
-    }
     if($ReadInputPath){Copy-Item -LiteralPath $ReadInputPath -Destination (Join-Path $slotRoot 'ConstructionInput.sav')}
     $flag=if($ExistingHome){if($Read){'-CFConstructionHomeRead'}else{'-CFConstructionHome'}}elseif($InputOnly){'-CFConstructionInput'}elseif($Read){'-CFConstructionRead'}else{'-CFConstructionTest'}
-    $arguments=@($flag,'-nullrhi','-nosound','-unattended','-nop4',('-abslog="'+$log+'"'))
+    $arguments=@($flag,'-nullrhi','-nosound','-unattended','-nop4',('-UserDir="'+$userDir+'"'),('-abslog="'+$log+'"'))
     if($Needs){$arguments+='-CFConstructionNeeds'}
     if($WaitAudit){$arguments+='-CFConstructionWaitAudit'}
     if($WaitRead){$arguments+='-CFConstructionWaitRead'}
@@ -81,6 +77,5 @@ try{
 }finally{
     try{
         if($started){foreach($name in @('ConstructionMid','ConstructionRest','ConstructionDone','ConstructionShortage','ConstructionHomeMid','ConstructionHomeDone')){$path=Join-Path $slotRoot ($name+'.sav');if((Test-Path -LiteralPath $path) -and (Get-Item -LiteralPath $path).LastWriteTimeUtc -ge $started){Copy-Item -LiteralPath $path -Destination (Join-Path $run ($name+'-generated.sav'))}}}
-        foreach($entry in $protected){if($entry.Hash){Copy-Item -LiteralPath $entry.Backup -Destination $entry.Path;if((Get-FrontierBuildFingerprint -LiteralPath $entry.Path) -ne $entry.Hash){throw '施工原测试槽恢复失败'}}elseif(Test-Path -LiteralPath $entry.Path){Remove-Item -LiteralPath $entry.Path}}
     }finally{$mutex.ReleaseMutex();$mutex.Dispose()}
 }

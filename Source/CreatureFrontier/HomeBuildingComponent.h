@@ -19,7 +19,7 @@ public:
     FString GetHint() const;
     AHomeModule* BuildAt(const FTransform& Transform,FGuid FloorId=FGuid());
     AHomeModule* QueueAt(const FTransform& Transform,FGuid FloorId=FGuid());
-    bool CompleteConstruction(AHomeModule* Module);
+    bool CompleteConstruction(AHomeModule* Module,FString* WaitReason=nullptr);
     bool Dismantle(AHomeModule* Module);
     AHomeModule* ReplaceWall(AHomeModule* Module);
     AHomeModule* QueueWallReplacement(AHomeModule* Module);

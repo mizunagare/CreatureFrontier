@@ -130,15 +130,30 @@ AHomeModule* UHomeBuildingComponent::QueueAt(const FTransform& Transform,FGuid F
         TEXT("已放施工架，未扣料。退出建造后V选料箱，瞄准工地按E派工");
     return Module;
 }
-bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module)
+bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* WaitReason)
 {
+    if(WaitReason)WaitReason->Reset();
     if(!IsValid(Module) || !Module->bUnderConstruction || Module->bPreview || Module->bStaged || Module->GetWorld()!=GetWorld() || !Module->Definition ||
         Module->ConstructionWork<6 || Module->StorageInventory->Count(EFrontierItem::Material)!=Module->Definition->MaterialCost)return false;
     TGuardValue<EHomeModuleKind> Guard(Selected,Module->GetKind());FString Reason;
-    if(!ValidatePlacement(Module->GetActorTransform(),Module->FloorId,Reason,true,Module)){if(auto* Hero=Cast<ACFPlayerCharacter>(GetOwner()))Hero->Feedback=TEXT("施工暂不能完工：")+Reason;return false;}
+    if(!ValidatePlacement(Module->GetActorTransform(),Module->FloorId,Reason,true,Module))
+    {
+        if(WaitReason)*WaitReason=Reason;
+        else if(auto* Hero=Cast<ACFPlayerCharacter>(GetOwner()))Hero->Feedback=TEXT("施工暂不能完工：")+Reason;
+        return false;
+    }
     auto* Hero=CastChecked<ACFPlayerCharacter>(GetOwner());const auto Before=Hero->Inventory->GetStacks();
     if(Module->ConstructionOriginalDefinition && !Hero->Inventory->GrantItems({{EFrontierItem::Material,Module->PaidMaterials/2}}))
-    {Hero->Feedback=TEXT("改建暂不能完工：请腾出背包接收旧墙一半材料，工地材料和旧墙均保留");return false;}
+    {
+        if(WaitReason)
+        {
+            const int32 Refund=Module->PaidMaterials/2;
+            const int32 Short=Refund-(UInventoryComponent::StackLimit-Hero->Inventory->Count(EFrontierItem::Material));
+            *WaitReason=FString::Printf(TEXT("退料%d份，背包还需腾出%d份材料空间"),Refund,Short);
+        }
+        else Hero->Feedback=TEXT("改建暂不能完工：请腾出背包接收旧墙一半材料，工地材料和旧墙均保留");
+        return false;
+    }
     if(!Module->StorageInventory->Consume(EFrontierItem::Material,Module->Definition->MaterialCost)){Hero->Inventory->Restore(Before);return false;}
     Module->ConstructionOriginalDefinition=nullptr;
     Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ConstructionCrateId.Invalidate();Module->OnConstruction(Module->GetActorTransform());

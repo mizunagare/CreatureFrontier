@@ -207,6 +207,11 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
         if(Worker->FeedingSite.IsValid()){State=TEXT("伙伴进食中，保留施工任务");Action=TEXT("可向原箱补料，无需重新派工");}
         else if(Worker->Activity==ECreatureActivity::Rest){State=TEXT("伙伴休息中，满足需求后复工");Action=TEXT("J喂食 | P治疗 | 原任务保留");}
         else if(Worker->Cargo->Count()>0){State=FString::Printf(TEXT("伙伴携料%d | 箱内材料%d"),Worker->Cargo->Count(),Stock);Action=TEXT("等待伙伴实际交付材料");}
+        else if(ConstructionWork>=6 && !Worker->Construction->GetFinishWaitReason().IsEmpty())
+        {
+            State=TEXT("等待完工 | 已停工，条件满足后自动完成");
+            Action=Worker->Construction->GetFinishWaitReason();
+        }
         else if(Definition && StorageInventory->Count(EFrontierItem::Material)>=Definition->MaterialCost)
         {State=Worker->Construction->IsWorking()?TEXT("伙伴正在施工"):TEXT("材料已齐，等待施工站位");Action=TEXT("无需补料，保持工地净空");}
         else if(!Crate){State=TEXT("未指定有效料箱");Action=TEXT("瞄准新箱V，再瞄工地E改派");}

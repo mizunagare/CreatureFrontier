@@ -11,7 +11,7 @@
 
 AHomeModule* UCompanionConstructionComponent::GetSite() const
 {auto* Site=Goal.Get();return IsValid(Site) && !Site->IsActorBeingDestroyed() && Site->bUnderConstruction?Site:nullptr;}
-void UCompanionConstructionComponent::Cancel(){Goal.Reset();ApproachTarget.Reset();NextSearch=0;bHasApproach=false;bWorking=false;}
+void UCompanionConstructionComponent::Cancel(){Goal.Reset();ApproachTarget.Reset();NextSearch=0;bHasApproach=false;bWorking=false;NextFinishCheck=0;FinishWaitReason.Reset();}
 void UCompanionConstructionComponent::Restore(AHomeModule* Site){Cancel();Goal=Site;}
 bool UCompanionConstructionComponent::Assign(AHomeModule* Site,AHomeModule* Crate,ACFPlayerCharacter* Hero)
 {
@@ -22,7 +22,7 @@ bool UCompanionConstructionComponent::Assign(AHomeModule* Site,AHomeModule* Crat
         Crate->bPreview || Crate->bStaged || Site->GetWorld()!=GetWorld() || Crate->GetWorld()!=GetWorld())return false;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(*It!=Pet && It->Construction->GetSite()==Site)return false;
     Pet->CancelFieldResource();Pet->WorkSite=nullptr;Pet->bResumeWorkAfterRest=false;Pet->ClearCombatOrders();Pet->StopNavigation();
-    Site->ConstructionCrateId=Crate->PersistentId;Goal=Site;Pet->SetActivity(ECreatureActivity::Work);return true;
+    Site->ConstructionCrateId=Crate->PersistentId;Restore(Site);Pet->SetActivity(ECreatureActivity::Work);return true;
 }
 bool UCompanionConstructionComponent::Reach(AActor* Target) const
 {
@@ -44,6 +44,29 @@ void UCompanionConstructionComponent::Approach(AActor* Target)
         if(!bHasApproach){Pet->StopNavigation();return;}
     }
     if(bHasApproach && ApproachTarget.IsValid())Pet->NavigateTo(ApproachPoint,15);
+}
+void UCompanionConstructionComponent::TryFinish(AHomeModule* Site,ACFPlayerCharacter* Hero)
+{
+    bWorking=false;
+    const double Now=GetWorld()->GetTimeSeconds();
+    if(Now<NextFinishCheck)return;
+    FString Why;
+    if(Hero->HomeBuilding->CompleteConstruction(Site,&Why))
+    {
+        auto* Pet=CastChecked<ACreatureCharacter>(GetOwner());
+        Cancel();
+        Pet->bResumeWorkAfterRest=false;
+        Pet->SetActivity(ECreatureActivity::Follow);
+        return;
+    }
+    // 支撑和占位仍由正式完工路径复核，不逐帧重建整个房屋布局或覆盖玩家其他反馈。
+    NextFinishCheck=Now+.4;
+    if(Why.IsEmpty())Why=TEXT("请检查工地材料和支撑");
+    if(Why!=FinishWaitReason)
+    {
+        FinishWaitReason=Why;
+        Hero->Feedback=TEXT("等待完工：")+Why;
+    }
 }
 bool UCompanionConstructionComponent::TickWork(float DeltaSeconds,ACFPlayerCharacter* Hero)
 {
@@ -74,6 +97,17 @@ bool UCompanionConstructionComponent::TickWork(float DeltaSeconds,ACFPlayerChara
             return true;
         }
     }
+    // 满进度且站在合规位置时只等结算；不再计施工体力，也不触发免费恢复。
+    // 进食、休息和重新靠近的规则不变，远离工地或侵入完工实体时不能隔空结算。
+    if(Missing==0 && Pet->Cargo->Count()==0 && Site->ConstructionWork>=6 &&
+        Reach(Site) && Site->ClearsCompletedPawn(Pet,Pet->GetActorLocation()))
+    {
+        Pet->StopNavigation();
+        TryFinish(Site,Hero);
+        return true;
+    }
+    FinishWaitReason.Reset();
+    NextFinishCheck=0;
     Pet->Stamina=FMath::Max(0.f,Pet->Stamina-DeltaSeconds*1.5f);
     if(Pet->Stamina<=0){Pet->bResumeWorkAfterRest=true;Pet->SetActivity(ECreatureActivity::Rest);Pet->StopNavigation();return true;}
     if(Pet->Cargo->Count()>0)
@@ -90,6 +124,6 @@ bool UCompanionConstructionComponent::TickWork(float DeltaSeconds,ACFPlayerChara
         Crate->StorageInventory->TransferTo(Pet->CargoInventory,{{EFrontierItem::Material,Amount}});return true;
     }
     if(!Reach(Site) || !Site->ClearsCompletedPawn(Pet,Pet->GetActorLocation())){Approach(Site);return true;}Pet->StopNavigation();bWorking=true;Site->ConstructionWork=FMath::Min(6.f,Site->ConstructionWork+DeltaSeconds*(Pet->Nutrition<20?.5f:1.f));
-    if(Site->ConstructionWork>=6 && Hero->HomeBuilding->CompleteConstruction(Site)){Cancel();Pet->bResumeWorkAfterRest=false;Pet->SetActivity(ECreatureActivity::Follow);}
+    if(Site->ConstructionWork>=6)TryFinish(Site,Hero);
     return true;
 }
