@@ -1,5 +1,9 @@
 # 开发路线
 
+2026-12-26 伙伴侧院施工限定交付。Windows 入口 `F:\CreatureFrontierBuilds\CourtyardHome\Windows\CreatureFrontier.exe`，旁边 `CourtyardDemo` 下有备料、携料、完工三个独立试玩入口。内部程序 89ED5FC8、Editor BC0756B0，完整指纹与逐段记录见[侧院与伙伴施工](WORKSHOP_COURTYARD.md)。Windows 从正常家园实采 3 纤维、携货重启、伙伴编织 4 材料，玩家再实采 8，原箱 12 → 地板 8 ＋ 栅栏 4。两端各用自己的备料档和携料档完成侧院、原门通行、工人／农夫与存读验证，施工、选箱差额和占位提示已核对。修复门口休息与进食返程的空手伙伴堵路，不改碰撞或工作状态；不把专项失败档当作从头采集。操作按 UE 输入绑定验证，未做系统键鼠真人验收，不代表任意地形或最终美术。
+
+同版 Windows 的版本 37 工地扩建与正常开局回归分别停于第二块地板排队、移动目标超出结交距离。已记录工作区实测（含当时在调整的旧档测试），不列为通过。下一步在原规则下按地块净空、目标实际位置和版本核对修正测试，再验证完工受阻时的体力、库存及恢复。
+
 2026-12-26 家园扩建备料通过 Editor 限定验证。原前置失败是测试假设 1 号灌木仍有至少 8 份，实际仅有 3 份；只读检查 Saved/SeedPersistenceQA/20261226-155540-6aad32ba 还确认原工人仍在制作设施休息，原农夫仍在岗。原失败日志及快照保留。新场景按存档中的持久身份绑定，复用旅程的移动输入和逐帧连续性检查，脚本独立备份测试槽并校验来源／程序／输出指纹。沿用正常编织来源 20261106-152620-6db54427（来源档 SHA-256 1F4EF46DDDB91CC2950AAFF1B8E22D28A59E3552CB2EE75D8916AB878EA63B4D），不重置资源，按键实采灌木 3 和石料 5，取出已加工材料 4，将 12 份放入原箱。同进程存读核对 7 模块、开门状态、支撑与支付、原伙伴／农夫、库存及资源。Editor 6C3A612689C4811C03CCF8FF60040080310C00279BE25B9B35B5036F3DDE5429，构建日志 I:\CreatureFrontierDev\Build-Expansion-Resources.log，Saved/ExpansionSupplyQA/20261226-160158-1095ab71 通过，输出档 SHA-256 641500549C28CF309AADFF65C1A43F0714DCA476721B5E744A8A3C45B5238797。相同 Editor 的正常开局结交与原工作生产回归 20261226-160250-38e1e85b 通过，中文静态检查 912 条／27 条通过。未改变普通游戏经济；未验收施工、独立恢复、新图形或 Windows，下一步检验原门前地板和庭院栅栏的真实施工与通路。
 
 家园扩建恢复开发检查点：沿用暂停前FWorkshopExpansionSupply代码，新增Scripts/Test-WorkshopExpansionSupply.ps1保护输入与输出测试槽，运行已编译的Editor模块，从真实编织完成来源Saved/SeedPersistenceQA/20261106-152620-6db54427/SeedSupplyLifeDone-generated.sav继续。首次Saved/ExpansionSupplyQA/43b9c1e1e66c4299bea9dcd82243a734在source-state前置检查失败，未采集／转移物资，失败日志和WorkshopExpansionBlocked快照保留。当前测试按WorkSite==Craft绑定原工人，需核对完工休息后的真实身份／指派及全部来源库存，不能把复合前置失败直接认定游戏库存问题。下一步拆分前置诊断并按持久身份绑定伙伴，保持材料4+实采8=箱存12的守恒目标；尚未施工、未交付新Windows、未提交。已交付WorkshopFood版本不变。

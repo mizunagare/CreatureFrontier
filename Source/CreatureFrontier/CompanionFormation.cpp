@@ -1,6 +1,7 @@
 #include "CreatureCharacter.h"
 #include "CompanionClearance.h"
 #include "CFPlayerCharacter.h"
+#include "WorkStation.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
@@ -81,7 +82,9 @@ const ACharacter* ACreatureCharacter::FindFollowPathBlocker(const FVector& Desti
 bool ACreatureCharacter::FindOwnerYield(FVector& Out,bool WaitingForSupply)
 {
     const auto* Hero=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;
-    if(!Hero || (Activity!=ECreatureActivity::Follow && !(WaitingForSupply && Activity==ECreatureActivity::Work)))return false;
+    // 设施休息分支先核对空手和待复工条件，再复用跟随时的近距输入判定与整条路径检查。
+    const bool StationRest=Activity==ECreatureActivity::Rest && IsValid(WorkSite) && !bResumeWorkAfterRest;
+    if(!Hero || (Activity!=ECreatureActivity::Follow && !StationRest && !(WaitingForSupply && Activity==ECreatureActivity::Work)))return false;
     const double Now=GetWorld()->GetTimeSeconds();
     if(Now<OwnerYieldUntil && FVector::Dist2D(GetActorLocation(),OwnerYieldGoal)>12){Out=OwnerYieldGoal;return true;}
     const FVector Intent=Hero->GetLastMovementInputVector().GetSafeNormal2D(),Offset=GetActorLocation()-Hero->GetActorLocation();

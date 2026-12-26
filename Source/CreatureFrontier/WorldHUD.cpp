@@ -107,7 +107,7 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
         Rows.Add({Tamed?CreatureAffinity::Describe(Creature->Definition):Player->GetGroupMatchupText(Creature),Blue,2});
     }
     else if(auto* Construction=AHomeModule::TraceConstruction(Player))
-    {Audit.Context=EFrontierHUDContext::Facility;Rows.Add({TEXT("伙伴施工"),Blue});Rows.Add({Construction->ConstructionStatus(),Yellow,6});}
+    {Audit.Context=EFrontierHUDContext::Facility;Rows.Add({TEXT("伙伴施工"),Blue});Rows.Add({Construction->ConstructionStatus(Player),Yellow,6});}
     else if(auto* Node=Player->TraceResource()){Audit.Context=EFrontierHUDContext::Resource;Rows.Add({TEXT("资源"),Blue});Rows.Add({Node->GetStatus(),Yellow,4});}
     else if(auto* Crate=Player->Storage->TraceCrate())
     {

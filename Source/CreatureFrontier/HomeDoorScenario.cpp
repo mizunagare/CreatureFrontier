@@ -18,6 +18,46 @@ AHomeModule* FindDoor(UWorld* World)
 {for(TActorIterator<AHomeModule> It(World);It;++It)if(!It->bPreview && !It->bStaged && It->GetKind()==EHomeModuleKind::Door)return *It;return nullptr;}
 void Aim(ACFPlayerCharacter* Hero,const FVector& Point)
 {const auto Rotation=(Point-Hero->FirstPersonCamera->GetComponentLocation()).Rotation();Hero->GetController()->SetControlRotation(Rotation);Hero->FirstPersonCamera->SetWorldRotation(Rotation);}
+
+// 既有独立门夹具：西门向屋外开启，施工框、中心料盘都与门扇预留区在平面上相交。
+bool GroundFrame(UWorld* World,ACFPlayerCharacter* Hero,FGuid FloorId)
+{
+    auto* Original=FindDoor(World);
+    Aim(Hero,FVector(-555,-1000,120));
+    if(!Original || !Original->ToggleDoor(Hero) || Original->DoorState!=1)return false;
+    Hero->GetCharacterMovement()->DisableMovement();
+    Hero->SetActorLocation(FVector(-330,-800,60));
+    Hero->HomeBuilding->Selected=EHomeModuleKind::Door;
+    auto* Side=Hero->HomeBuilding->BuildAt(FTransform(FRotator(0,90,0),FVector(-600,-800,-30)),FloorId);
+    if(!Side)return false;
+    const FGuid SideId=Side->PersistentId;
+    Aim(Hero,FVector(-600,-800,95));
+    if(!Side->ToggleDoor(Hero))return false;
+    Hero->HomeBuilding->Selected=EHomeModuleKind::Floor;
+    auto* Frame=Hero->HomeBuilding->QueueAt(FTransform(FVector(-800,-800,-40)));
+    if(!Frame || !Frame->bUnderConstruction || Frame->PaidMaterials!=0)return false;
+    const FGuid FrameId=Frame->PersistentId;
+    if(!Hero->SaveProgress(TEXT("DoorFrame")) || !Hero->LoadProgress(TEXT("DoorFrame")))return false;
+    Side=nullptr;Frame=nullptr;
+    for(TActorIterator<AHomeModule> It(World);It;++It)if(!It->bPreview && !It->bStaged)
+    {
+        if(It->PersistentId==FrameId)Frame=*It;
+        if(It->PersistentId==SideId)Side=*It;
+    }
+    if(!Side || Side->DoorState!=2 || !Frame || !Frame->bUnderConstruction ||
+        HomeLayout::FindFloor(Frame->GetActorLocation(),HomeLayout::Collect(World)).IsValid())return false;
+    FHitResult Hit;
+    for(double X:{-800.,-605.})
+        if(!World->LineTraceSingleByChannel(Hit,FVector(X,-800,60),FVector(X,-800,-60),ECC_Visibility) ||
+            Hit.GetActor()!=Frame || Hit.ImpactPoint.Z>-29.9)return false;
+    Aim(Hero,FVector(-600,-645,95));
+    Hero->CommandWork();
+    if(Side->DoorState!=1)return false;
+    Aim(Hero,FVector(-600,-800,95));
+    Hero->CommandWork();
+    return Side->DoorState==2 && Hero->HomeBuilding->Dismantle(Frame) &&
+        Hero->Inventory->Count(EFrontierItem::Material)==68 && HomeLayout::Collect(World).Num()==3;
+}
 }
 void RunHomeDoorScenario(UWorld* World,ACFPlayerCharacter* Hero,int32 Mode)
 {
@@ -89,7 +129,9 @@ void RunHomeDoorScenario(UWorld* World,ACFPlayerCharacter* Hero,int32 Mode)
     Hero->GetCharacterMovement()->DisableMovement();Hero->SetActorLocation(FVector(-400,-1200,60));CFHomeDoorQA::Aim(Hero,FVector(-400,-1000,95));
     bool OpenSave=Door && Door->ToggleDoor(Hero) && Hero->SaveProgress(TEXT("DoorOpen")) && Hero->LoadProgress(TEXT("DoorOpen"));Door=FindDoor(World);
     OpenSave &= Door && Door->DoorState==2 && Door->PersistentId==Id;
-    const bool Pass=Legacy && Build && Solid && Gates && Open && Occupied && Closed && Reserved && Save && Invalid && OpenSave;
+    const bool Frame=OpenSave && GroundFrame(World,Hero,FloorId);
+    UE_LOG(LogTemp,Display,TEXT("CF_DOOR_FRAME %s"),Frame?TEXT("PASS"):TEXT("FAIL"));
+    const bool Pass=Legacy && Build && Solid && Gates && Open && Occupied && Closed && Reserved && Save && Invalid && OpenSave && Frame;
     UE_LOG(LogTemp,Display,TEXT("CF_DOOR %s legacy=%d build=%d solid=%d gates=%d open=%d occupied=%d close=%d reserve=%d save=%d invalid=%d openSave=%d"),Pass?TEXT("PASS"):TEXT("FAIL"),Legacy,Build,Solid,Gates,Open,Occupied,Closed,Reserved,Save,Invalid,OpenSave);
     FPlatformMisc::RequestExitWithStatus(false,Pass?0:1);
 }

@@ -33,7 +33,7 @@ public:
     // 原位改建保留原墙定义和历史支付成本；完工或取消前不撤销旧墙承重。
     UPROPERTY() TObjectPtr<UHomeModuleDefinition> ConstructionOriginalDefinition;
     static AHomeModule* TraceConstruction(class ACFPlayerCharacter* Hero);
-    FString ConstructionStatus() const;
+    FString ConstructionStatus(const class ACFPlayerCharacter* Viewer=nullptr) const;
     static bool SupportsConstruction(EHomeModuleKind Kind);
     static TArray<FHomePart> ConstructionParts(EHomeModuleKind Kind,bool ElevatedFloor=false);
     FVector ConstructionAnchor() const;

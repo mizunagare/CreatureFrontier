@@ -234,7 +234,8 @@ void ACreatureCharacter::NavigateTo(const FVector& Destination, float Acceptance
     // 自动觅食也必须使用目标附近的同层表面；找不到时保留原重试，不投到无通路屋顶。
     const bool Feeding=FeedingSite.IsValid();
     // 送粮与取粮同样不能把室内目标投到屋顶；缺少同层导航时保持原重试和携带物。
-    const bool LocalFacility=Feeding || (Activity==ECreatureActivity::Work && HaulTarget.IsValid());
+    const bool LocalFacility=Feeding || (Activity==ECreatureActivity::Work && HaulTarget.IsValid()) ||
+        (Activity==ECreatureActivity::Rest && Now<OwnerYieldUntil && Destination.Equals(OwnerYieldGoal,1));
     const bool LocalFollow=(Activity==ECreatureActivity::Follow || LocalFacility) && Nav->ProjectPointToNavigation(NavigationGoal,Projected,FVector(80,80,120));
     if (!LocalFollow && (LocalFacility || !Nav->ProjectPointToNavigation(NavigationGoal, Projected, FVector(250,250,300))))
     {
@@ -321,7 +322,30 @@ void ACreatureCharacter::Tick(float DeltaSeconds)
         {
             if (bResumeWorkAfterRest && !GetFieldResource() && (!IsValid(WorkSite) || WorkSite->RequiredSpecialty == EWorkSpecialty::Feeding))
             { bResumeWorkAfterRest = false; WorkSite = nullptr; StopNavigation(); SetActivity(ECreatureActivity::Follow); OwnerPlayer->Feedback=TEXT("指派的工作目标已失效，伙伴改为跟随"); return; }
-            if (IsValid(WorkSite) && !CanReachWorkSite(WorkSite))
+            // 进食后回休息点时，主人和返程伙伴也可能在门内互相挡住。仅在已到站、
+            // 已停步或正在侧让时响应迎面输入；不改指派、不在途中恢复。
+            const bool AtStation=IsValid(WorkSite) && CanReachWorkSite(WorkSite);
+            if(IsValid(WorkSite) && !bResumeWorkAfterRest && !FeedingSite.IsValid() && !GetFieldResource() &&
+                !CarriedFood && !CarriedSeeds && !Cargo->HasOrder() && !Cargo->Count() &&
+                (AtStation || GetVelocity().SizeSquared2D()<100 || GetWorld()->GetTimeSeconds()<OwnerYieldUntil))
+            {
+                FVector Yield;
+                const double BeforeYield=OwnerYieldUntil;
+                if(FindOwnerYield(Yield))
+                {
+                    if(BeforeYield!=OwnerYieldUntil)
+                    {
+                        // 返程寻路若刚被主人挡住，不能等上次寻路的冷却结束才开始侧让。
+                        NextNavigationUpdate=0;
+                        if(FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopExpansionSupply")))
+                            UE_LOG(LogTemp,Display,TEXT("CF_REST_YIELD pet=%s site=%s from=%s goal=%s carried=0 pending=0 atStation=%d"),
+                                *PersistentId.ToString(),*WorkSite->PersistentId.ToString(),*GetActorLocation().ToString(),*Yield.ToString(),AtStation);
+                    }
+                    NavigateTo(Yield,12);
+                    return;
+                }
+            }
+            if (IsValid(WorkSite) && !AtStation)
             {
                 ApproachWorkSite(WorkSite);
                 return;

@@ -133,14 +133,19 @@ struct FConstructionTest
             // 初始观察站位比地面高20厘米，先让玩家自然落地，避免截图时射线下移。
             if(World->GetTimeSeconds()-At<.3)return true;
             Face(Site.Get());if(AHomeModule::TraceConstruction(Hero)!=Site.Get())return Finish(false,TEXT("ui-unassigned-aim"));
-            if(!Site->ConstructionStatus().Contains(TEXT("尚未派工")))return Finish(false,TEXT("ui-unassigned"));
+            if(!Site->ConstructionStatus(Hero).Contains(TEXT("尚未派工")) ||
+                !Site->ConstructionStatus(Hero).Contains(TEXT("瞄准料箱按V")))return Finish(false,TEXT("ui-unassigned"));
             if(Photo(TEXT("Unassigned")))return true;
             Face(Crate.Get());if(!CFInputQA::Press(Hero,EKeys::V) || Hero->GetDeliveryCrate()!=Crate.Get() || !Hero->GetDeliverySelectionStatus().Contains(TEXT("材料3")))return Finish(false,TEXT("ui-source"));
             Phase=-1;Photo(TEXT("SelectedBox"),Crate.Get());return true;
         }
         if(Phase==-1)
         {
-            Face(Site.Get());if(!CFInputQA::Press(Hero,EKeys::E) || Pet->Construction->GetSite()!=Site.Get())return Finish(false,TEXT("ui-assign"));
+            Face(Site.Get());
+            if(!Site->ConstructionStatus(Hero).Contains(TEXT("所选箱还差3份材料")) ||
+                Site->ConstructionStatus(Hero).Contains(TEXT("瞄准料箱按V")))return Finish(false,TEXT("ui-selected-deficit"));
+            UE_LOG(LogTemp,Display,TEXT("CF_CONSTRUCTION_DEFICIT PASS unselected=1 stock=3 missing=3"));
+            if(!CFInputQA::Press(Hero,EKeys::E) || Pet->Construction->GetSite()!=Site.Get())return Finish(false,TEXT("ui-assign"));
             UE_LOG(LogTemp,Display,TEXT("CF_CONSTRUCTION_UI_SOURCE PASS noSourceRejected=1 selected=1 liveStock=3 assigned=1"));
             UE_LOG(LogTemp,Display,TEXT("CF_CONSTRUCTION_QUEUE PASS material=69 paid=0 support=1 input=1 pet=%s site=%s"),*PetId.ToString(),*SiteId.ToString());Phase=0;return true;
         }

@@ -49,7 +49,7 @@ try{
         $markers+=if($WaitRead){"CF_CONSTRUCTION_WAIT_RESTORE PASS version=$restoredVersion supplied=3 carried=0 intent=1"}elseif($Read){"CF_CONSTRUCTION_COLD PASS version=$restoredVersion carried=3 intent=1"}else{@('CF_CONSTRUCTION_QUEUE PASS material=69 paid=0 support=1 input=1','CF_CONSTRUCTION_MID PASS version=39 carried=3 identity=1 intent=1')}
         if($WaitAudit){$markers+='CF_CONSTRUCTION_WAIT PASS noDrain=1 noRecovery=1 sameTask=1'}
         if(!$Read){$markers+='CF_CONSTRUCTION_MOTION_GUARDS PASS longFrame=1 horizontalJump=0 zeroTimeJump=0 verticalJump=0'}
-        if($InteractiveRefill){$markers+='CF_CONSTRUCTION_UI_REFILL PASS open=1 enters=3 closed=1 sameTask=1';if(!$Read){$markers+=@('CF_CONSTRUCTION_UI_SOURCE PASS noSourceRejected=1 selected=1 liveStock=3 assigned=1','CF_CONSTRUCTION_UI_CARRY PASS liveStock=0 carried=3 waiting=0')}}
+        if($InteractiveRefill){$markers+='CF_CONSTRUCTION_UI_REFILL PASS open=1 enters=3 closed=1 sameTask=1';if(!$Read){$markers+=@('CF_CONSTRUCTION_DEFICIT PASS unselected=1 stock=3 missing=3','CF_CONSTRUCTION_UI_SOURCE PASS noSourceRejected=1 selected=1 liveStock=3 assigned=1','CF_CONSTRUCTION_UI_CARRY PASS liveStock=0 carried=3 waiting=0')}}
         $markers+='CF_CONSTRUCTION_CANCEL_CAPACITY PASS retained=2 refunded=2'
         $markers+='CF_CONSTRUCTION_PATH_RETRY PASS calls=60 searches=1 retained=1'
         if(!$Read){$markers+='CF_CONSTRUCTION_CANCEL_CARRIED PASS saved=1 held=3 recovered=3 reassigned=1'}

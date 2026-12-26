@@ -23,7 +23,7 @@ bool UStorageInteractionComponent::Open(AHomeModule* Crate)
     auto* Hero=Cast<ACFPlayerCharacter>(GetOwner());
     if(!CanAccess(Crate)) { if(Hero) Hero->Feedback=TEXT("仓储：请关闭其他面板，靠近3米内并保持视线畅通"); return false; }
     Hero->CancelMeleeAttack(); WorkshopTarget.Reset();Target=Crate; Selection=0;
-    Hero->Feedback=TEXT("仓储（世界运行中）| 上下选物品 | 回车存1个 | 退格取1个 | 左右整组转移 | E 关闭"); return true;
+    Hero->Feedback=TEXT("储物箱 | 回车存 | 退格取 | E关闭"); return true;
 }
 bool UStorageInteractionComponent::TryOpenAimed()
 {
@@ -55,7 +55,7 @@ bool UStorageInteractionComponent::OpenWorkshop(AWorkStation* Workshop)
     auto* Hero=Cast<ACFPlayerCharacter>(GetOwner());
     if(!CanAccessWorkshop(Workshop)){if(Hero)Hero->Feedback=TEXT("设施库存：需要3米内自建制作设施，关闭其他面板并保持通路可见");return false;}
     Hero->CancelMeleeAttack();Target.Reset();WorkshopTarget=Workshop;Selection=0;
-    Hero->Feedback=TEXT("设施库存 | 上下选物品 | 回车存1个 | 退格取1个 | 左右整组转移 | E关闭");return true;
+    Hero->Feedback=TEXT("设施库存 | 回车存 | 退格取 | E关闭");return true;
 }
 void UStorageInteractionComponent::Close() { Target.Reset();WorkshopTarget.Reset(); Selection=0; }
 bool UStorageInteractionComponent::IsOpen() const { return CanAccess(Target.Get()) || CanAccessWorkshop(WorkshopTarget.Get()); }

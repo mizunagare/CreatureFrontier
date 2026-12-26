@@ -61,7 +61,11 @@ AHomeModule* ACFPlayerCharacter::GetDeliveryCrate() const
 FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
 {
     if(!bDeliverySelection)return FString();
-    if(const auto* Crate=GetDeliveryCrate())return FString::Printf(TEXT("已选料箱：材料%d\n工地E派工 | 对空V清除"),Crate->StorageInventory->Count(EFrontierItem::Material));
+    if(const auto* Crate=GetDeliveryCrate())
+    {
+        const TCHAR* Next=Building->IsActive()?TEXT("B退出建造后，瞄准工地按E派工"):TEXT("工地E派工 | 对空V清除");
+        return FString::Printf(TEXT("已选料箱：材料%d\n%s"),Crate->StorageInventory->Count(EFrontierItem::Material),Next);
+    }
     if(const auto* Workshop=DeliveryWorkshopSelection.Get();IsValid(Workshop) && !Workshop->IsActorBeingDestroyed())
         return TEXT("已选制作设施收货\n资源点E派工 | 对空V清除");
     return TEXT("所选料箱已失效\n瞄准其他箱子按V重选");
@@ -639,7 +643,7 @@ void ACFPlayerCharacter::CommandWork()
     {
         if(!GetDeliveryCrate()){Feedback=TEXT("尚未派工：先瞄准材料箱按V，再瞄工地按E");return;}
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(IsCommandTarget(*It) && It->Construction->Assign(ConstructionSite,DeliverySelection.Get(),this))
-        {Feedback=TEXT("已派工：缺料等原箱补料，无需重新派工 | F取消");return;}
+        {Feedback=TEXT("已派工 | 缺料时补原箱 | F取消");return;}
         Feedback=TEXT("未派工：需存活且无其他携物的伙伴；每处限一位工人");return;
     }
     if(Storage->TryOpenAimed()) return;

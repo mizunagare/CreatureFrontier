@@ -1,83 +1,145 @@
 param(
     [Parameter(Mandatory=$true)][string]$ReadInputPath,
-    [string]$BuildRoot=''
+    [string]$BuildRoot='',
+    [switch]$Courtyard,
+    [switch]$Resume,
+    [switch]$Preview,
+    [switch]$QuickLoad,
+    [switch]$Entrance,
+    [switch]$Trace,
+    [switch]$MealReturn,
+    [ValidateSet('960x540','1280x720')][string]$Resolution='1280x720'
 )
 $ErrorActionPreference='Stop'
+if($Resume){$Courtyard=$true}
+if($MealReturn){
+    if(!$Courtyard -or $Resume -or !$QuickLoad){throw '进食返程复现只接受指定的完整侧院快捷读档流程'}
+    $Trace=$true
+}
+if($Entrance -and ($Courtyard -or $QuickLoad -or $Preview)){throw '回屋受阻现场验证仅接受未修改的独立来源'}
+if($QuickLoad -and !$Courtyard){throw '快捷读档须指定 -Courtyard 或 -Resume'}
+if($Preview -and !$Courtyard){throw '图形验收须指定 -Courtyard 或 -Resume'}
 $root=Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $ReadInputPath=(Resolve-Path -LiteralPath $ReadInputPath).ProviderPath
 $module=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Binaries/Win64/CreatureFrontier.exe'}else{Join-Path $root 'Binaries/Win64/UnrealEditor-CreatureFrontier.dll'}
-$saved=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier/Saved'}else{Join-Path $root 'Saved'}
 $hash=Get-FrontierBuildFingerprint -LiteralPath $module
 $sourceHash=Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath
 $run=Join-Path $root ('Saved/ExpansionSupplyQA/'+(Get-Date -Format 'yyyyMMdd-HHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+# 每一轮只使用本轮新建的用户目录；快捷槽和故障快照均不接触玩家目录。
+$userDir=Join-Path $run 'Isolated'
+$saved=Join-Path $userDir 'Saved'
 $slots=Join-Path $saved 'SaveGames'
 New-Item -ItemType Directory -Path $run | Out-Null
-New-Item -ItemType Directory -Path $slots -Force | Out-Null
-$mutex=[Threading.Mutex]::new($false,'Local\CreatureFrontierSeedPersistenceQA')
-if(!$mutex.WaitOne(0)){$mutex.Dispose();throw '另一个测试正在使用相同存档槽'}
-$protected=@()
+New-Item -ItemType Directory -Path $slots | Out-Null
 $started=$null
 $log=Join-Path $run 'Supply.log'
 $scope='加工完成现场实采灌木3、石料5，取出加工材料4，存入原箱并读回；未施工'
-$record=[ordered]@{BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
+if($Courtyard){$scope='从原箱12材料继续，原工人搬料、侧院地板与栅栏施工、原门通行及恢复'}
+if($Resume){$scope='从原工人携料3、原箱9的未交料工地独立续建；不重播选址及初次派工'}
+if($Entrance){$scope='原堵路现场：背包12、设施0、箱0；仅回屋存料、出门和恢复，不重播采集或加工'}
+$record=[ordered]@{Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
 try {
     [pscustomobject]$record | Export-Csv (Join-Path $run 'Run.csv') -NoTypeInformation
-    foreach($name in @('SeedSupplyInput','WorkshopExpansionSupplied','WorkshopExpansionBlocked')){
-        $path=Join-Path $slots ($name+'.sav')
-        if([IO.Path]::GetFullPath($path) -eq $ReadInputPath){throw '测试需要独立的来源副本'}
-        $backup=Join-Path $run ($name+'-before.sav')
-        $before=''
-        if(Test-Path -LiteralPath $path){
-            $entry=Get-Item -LiteralPath $path -Force
-            if($entry.PSIsContainer -or $entry.LinkType){throw '拒绝覆盖非常规存档槽'}
-            $before=Get-FrontierBuildFingerprint -LiteralPath $path
-            Copy-Item -LiteralPath $path -Destination $backup
-            if((Get-FrontierBuildFingerprint -LiteralPath $backup) -ne $before){throw '备份校验失败'}
-        }
-        $protected+=@{Name=$name;Path=$path;Backup=$backup;Hash=$before}
-    }
-    $inputCopy=Join-Path $slots 'SeedSupplyInput.sav'
-    Copy-Item -LiteralPath $ReadInputPath -Destination $inputCopy
+    $sourceSlot=if($QuickLoad){'FrontierSlot.sav'}else{'SeedSupplyInput.sav'}
+    $inputCopy=Join-Path $slots $sourceSlot
+    [IO.File]::Copy($ReadInputPath,$inputCopy,$false)
     if((Get-FrontierBuildFingerprint -LiteralPath $inputCopy) -ne $sourceHash){throw '来源副本校验失败'}
     $argsList=@('-CFWorkshopExpansionSupply','-nullrhi','-nosound','-unattended','-nop4',('-abslog="'+$log+'"'))
-    $exe=if($BuildRoot){$module}else{'D:/Epic/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'}
+    $argsList+=('-UserDir="'+$userDir+'"')
+    if($Entrance){$argsList+=@('-CFWorkshopEntrance','-CFRenovationTrace','-CFFarmApproachTrace')}
+    if($Trace){$argsList+=@('-CFRenovationTrace','-CFFarmApproachTrace','-CFFeedingApproachTrace')}
+    if($QuickLoad){$argsList+='-CFWorkshopQuickLoad'}
+    if($Courtyard){$argsList+='-CFWorkshopCourtyard'}
+    if($Resume){$argsList+='-CFWorkshopCourtyardResume'}
+    if($Preview){
+        $size=$Resolution.Split('x')
+        $argsList=@($argsList | Where-Object {$_ -ne '-nullrhi'})+@('-CFExpansionPreview','-RenderOffscreen','-ForceRes',
+            ('-ResX='+$size[0]),('-ResY='+$size[1]),'-norhithread','-forcerhibypass',
+            '-ExecCmds="t.MaxFPS 60,r.MotionBlurQuality 0,r.AntiAliasingMethod 1"')
+    }
+    $exe=if($BuildRoot){$module}elseif($Preview){'D:/Epic/UE_5.8/Engine/Binaries/Win64/UnrealEditor.exe'}else{'D:/Epic/UE_5.8/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'}
     if(!$BuildRoot){$argsList=@(('"'+$root+'/CreatureFrontier.uproject"'),'-game')+$argsList}
     Write-Host ('扩建备料证据：'+$run)
     $started=[DateTime]::UtcNow
     $p=Start-Process -FilePath $exe -ArgumentList $argsList -WindowStyle Hidden -PassThru
-    if(!$p.WaitForExit(190000)){$p.Kill();$p.WaitForExit();throw '扩建备料超时'}
+    if(!$p.WaitForExit(215000)){$p.Kill();$p.WaitForExit();throw '扩建备料超时'}
     $raw=Get-Content -LiteralPath $log -Raw
     if($p.ExitCode -ne 0 -or $raw -match '\bFAIL\b|Fatal error|Assertion failed|Ensure condition failed' -or
-       !$raw.Contains('CF_WORKSHOP_EXPANSION_SUPPLY PASS reason=supplied-original-crate') -or
-       !$raw.Contains('CF_WORKSHOP_EXPANSION_LEDGER PASS crafted=4 gathered=8 crate=12 houseUntouched=1 brush=3 stone=5 restored=1') -or
-       !$raw.Contains('LogExit: Exiting.')){throw ('扩建备料失败：'+$log)}
-    $out=Get-Item -LiteralPath (Join-Path $slots 'WorkshopExpansionSupplied.sav')
+       !$raw.Contains('LogExit: Exiting.')){throw ('扩建验证失败：'+$log)}
+    if((Get-FrontierBuildFingerprint -LiteralPath $inputCopy) -ne $sourceHash){throw '只读输入槽发生变化'}
+    if($QuickLoad){
+        $loader=[regex]::Match($raw,'CF_WORKSHOP_QUICK PASS F9=1 confirm=1 continued=1 saved=([^\r\n]+)')
+        if(!$loader.Success -or [IO.Path]::GetFullPath($loader.Groups[1].Value.Trim()).TrimEnd('\') -ne $saved){throw '未在独立用户目录完成暂停、确认和继续'}
+    }
+    $done=if($Courtyard){'WorkshopExpansionDone'}else{'WorkshopExpansionSupplied'}
+    $markers=if($Courtyard){
+        if($Resume){
+            if($raw -match 'CF_WORKSHOP_EXPANSION_(?:CARRY PASS|ASSIGN part=0|OCCUPIED PASS|FRAME PASS)'){throw '中途恢复不应从头派工'}
+            'CF_WORKSHOP_EXPANSION_RESUME PASS carried=3 crate=9 paid=0'
+            'CF_WORKSHOP_EXPANSION_RESELECT PASS worker=1 crate=1 stock=4'
+        }else{
+            'CF_WORKSHOP_EXPANSION_CRATE PASS retained=1 stock=12'
+            if($MealReturn){
+                $worker=[regex]::Match($raw,'CF_WORKSHOP_EXPANSION_SOURCE worker=([0-9A-F]{32}) ').Groups[1].Value
+                if(!$worker -or $raw -notmatch "(?s)CF_FEED_SERVED id=$worker [^\r\n]*stock=0 .*?CF_REST_YIELD pet=$worker [^\r\n]*carried=0 pending=0 atStation=0.*?CF_WORKSHOP_EXPANSION_CRATE PASS retained=1 stock=12 worker=$worker "){
+                    throw '没有证明原伙伴实际进食后在返程中让行并保留任务'
+                }
+            }
+            'CF_WORKSHOP_EXPANSION_DOOR PASS close=1 reopen=1'
+            'CF_WORKSHOP_EXPANSION_OCCUPIED PASS station=1 blocked=1 stock=12 modules=7'
+            'CF_WORKSHOP_EXPANSION_FRAME PASS noSupport=1 solids=2'
+            'CF_WORKSHOP_EXPANSION_CARRY PASS carried=3 crate=9'
+            $carry=Get-Item -LiteralPath (Join-Path $slots 'WorkshopExpansionCarry.sav')
+            if($carry.LastWriteTimeUtc -lt $started -or !$carry.Length){throw '未生成本轮携料存档'}
+            $record.CarrySHA256=Get-FrontierBuildFingerprint -LiteralPath $carry.FullName
+        }
+        'CF_WORKSHOP_EXPANSION_ROUTE PASS modules=9 original=7 floor=8 fence=4 stock=0 entered=1 exited=1 farmer=1 restored=1'
+        @('CF_WORKSHOP_EXPANSION_BUILT PASS part=0 paid=8 stock=4',
+          'CF_WORKSHOP_EXPANSION_BUILT PASS part=1 paid=4 stock=0','CF_WORKSHOP_EXPANSION_YARD PASS reason=courtyard-restored')
+    }elseif($Entrance){
+        @('CF_WORKSHOP_ENTRANCE_SOURCE bag=12 crate=0 workshop=0 resting=1',
+          'CF_WORKSHOP_ENTRANCE_SWEEP worker=1','CF_REST_YIELD pet=','CF_WORKSHOP_ENTRANCE PASS bag=0 crate=12 retained=1 restored=1',
+          'CF_WORKSHOP_EXPANSION_SUPPLY PASS reason=blocked-to-crate')
+    }else{
+        @('CF_WORKSHOP_EXPANSION_SUPPLY PASS reason=supplied-original-crate',
+          'CF_WORKSHOP_EXPANSION_LEDGER PASS crafted=4 gathered=8 crate=12 houseUntouched=1 brush=3 stone=5 restored=1')
+    }
+    foreach($marker in $markers){if(!$raw.Contains($marker)){throw ('扩建验证缺少证据：'+$marker)}}
+    $out=Get-Item -LiteralPath (Join-Path $slots ($done+'.sav'))
     if($out.LastWriteTimeUtc -lt $started -or !$out.Length){throw '未生成新备料档'}
     if((Get-FrontierBuildFingerprint -LiteralPath $module) -ne $hash -or
         (Get-FrontierBuildFingerprint -LiteralPath $ReadInputPath) -ne $sourceHash){throw '程序或来源指纹变化'}
     $record.OutputSHA256=Get-FrontierBuildFingerprint -LiteralPath $out.FullName
-} finally {
-    try {
-        $issues=@()
-        foreach($entry in $protected){
-            try {
-                if($started -and $entry.Name -ne 'SeedSupplyInput' -and (Test-Path -LiteralPath $entry.Path) -and
-                   (Get-Item -LiteralPath $entry.Path).LastWriteTimeUtc -ge $started){
-                    Copy-Item -LiteralPath $entry.Path -Destination (Join-Path $run ($entry.Name+'-generated.sav'))
-                }
-            } catch {$issues+=$_.Exception.Message}
-            try {
-                if($entry.Hash){
-                    Copy-Item -LiteralPath $entry.Backup -Destination $entry.Path
-                    if((Get-FrontierBuildFingerprint -LiteralPath $entry.Path) -ne $entry.Hash){throw ('未能恢复原槽 '+$entry.Name)}
-                }elseif(Test-Path -LiteralPath $entry.Path){Remove-Item -LiteralPath $entry.Path}
-            } catch {$issues+=$_.Exception.Message}
+    if($Preview){
+        $shots=[regex]::Match($raw,'CF_WORKSHOP_EXPANSION_PREVIEW_ROOT [^\r\n]*[/\\]([0-9A-F]{32})')
+        if(!$shots.Success){throw '缺少本轮扩建截图目录'}
+        $folder=Join-Path $saved ('ExpansionPreview/'+$shots.Groups[1].Value)
+        $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
+        if(!$Resume){$scenes=@('Occupied','FloorPlan','Frame')+$scenes}
+        foreach($scene in $scenes){
+            $shot=Get-Item -LiteralPath (Join-Path $folder ($scene+'.png'))
+            if($shot.LinkType -or $shot.Length -lt 1024 -or $shot.LastWriteTimeUtc -lt $started){throw ('截图非本轮正常输出：'+$scene)}
+            $bytes=[IO.File]::ReadAllBytes($shot.FullName)
+            if([BitConverter]::ToString($bytes,0,8) -ne '89-50-4E-47-0D-0A-1A-0A'){throw ('截图格式错误：'+$scene)}
+            $width=[Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes,16))
+            $height=[Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes,20))
+            if(($width.ToString()+'x'+$height) -ne $Resolution){throw ('截图尺寸不符：'+$scene)}
+            Copy-Item -LiteralPath $shot.FullName -Destination (Join-Path $run $shot.Name)
         }
-        if($issues.Count){throw ($issues -join '；')}
-    } finally {$mutex.ReleaseMutex();$mutex.Dispose()}
+        $record.Images=$scenes -join ','
+        Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
+    }
+} finally {
+    foreach($name in @('WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+        $outputFile=Join-Path $slots ($name+'.sav')
+        if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
+            [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)
+        }
+    }
 }
-if((Get-FrontierBuildFingerprint -LiteralPath (Join-Path $run 'WorkshopExpansionSupplied-generated.sav')) -ne $record.OutputSHA256){throw '输出存档副本不匹配'}
+if((Get-FrontierBuildFingerprint -LiteralPath (Join-Path $run ($done+'-generated.sav'))) -ne $record.OutputSHA256){throw '输出存档副本不匹配'}
+if($record.CarrySHA256 -and (Get-FrontierBuildFingerprint -LiteralPath (Join-Path $run 'WorkshopExpansionCarry-generated.sav')) -ne $record.CarrySHA256){throw '携料档副本不匹配'}
 $record.Pass=$true
 [pscustomobject]$record | Export-Csv (Join-Path $run 'Results.csv') -NoTypeInformation
 Write-Host ($scope+'：验证通过')

@@ -3,6 +3,8 @@
 #include "HomeLayout.h"
 #include "CFPlayerCharacter.h"
 #include "WorkStation.h"
+#include "ResourceNode.h"
+#include "Engine/OverlapResult.h"
 #include "InventoryComponent.h"
 #include "Camera/CameraComponent.h"
 #include "EngineUtils.h"
@@ -16,6 +18,29 @@
 
 namespace
 {
+// 同一格可能同时压到棚柱、固定工作台和路过的角色。优先说明不能靠等候清空的障碍。
+FString PlacementObstacle(const TArray<FOverlapResult>& Hits,const ACFPlayerCharacter* Hero)
+{
+    bool Station=false,Resource=false,Scenery=false,Self=false;
+    for(const auto& Hit:Hits)
+    {
+        const auto* Actor=Hit.GetActor();
+        if(const auto* Bench=Cast<AWorkStation>(Actor))
+        {
+            if(!Bench->bPlayerBuilt)return TEXT("与固定工作台重叠，请换个位置");
+            Station=true;
+        }
+        else if(Actor==Hero)Self=true;
+        else if(Actor && Actor->IsA<AResourceNode>())Resource=true;
+        else if(!Actor || !Actor->IsA<APawn>())Scenery=true;
+    }
+    if(Resource)return TEXT("与资源点重叠，请换个位置");
+    if(Scenery)return TEXT("与地形或场景物件重叠，请换个位置");
+    if(Station)return TEXT("与自建设施重叠，请移开设施或换位");
+    if(Self)return TEXT("你站在建造范围内，请先退开");
+    return TEXT("有生物占位，请等它离开再建造");
+}
+
 FHomeModuleRecord Candidate(UHomeModuleDefinition* Definition,const FTransform& Transform,FGuid FloorId)
 {
     FHomeModuleRecord Record; Record.Id=FGuid::NewGuid(); Record.Definition=Definition; Record.Transform=Transform; Record.FloorId=FloorId; Record.PaidMaterials=Definition?Definition->MaterialCost:0; if(Definition) {Record.PaidExtraItems=Definition->ExtraCosts;Record.DoorState=Definition->Kind==EHomeModuleKind::Door?1:0;} return Record;
@@ -40,12 +65,21 @@ bool UHomeBuildingComponent::ValidatePlacement(const FTransform& Transform,FGuid
 {
     const auto* Hero=Cast<ACFPlayerCharacter>(GetOwner()); auto* Definition=UHomeModuleDefinition::LoadDefault(Selected);
     if(!Hero || !Hero->HasAuthority() || Hero->Health<=0 || UGameplayStatics::IsGamePaused(this)) { Reason=TEXT("需要玩家存活且世界未暂停"); return false; }
-    if(!Definition || !Definition->IsValidDefinition() || (!Plan && Hero->Inventory->Count(EFrontierItem::Material)<Definition->MaterialCost))
-    { Reason=TEXT("定义缺失或材料不足"); return false; }
+    if(!Definition || !Definition->IsValidDefinition()){Reason=TEXT("模块定义不可用");return false;}
     if(Plan && !AHomeModule::SupportsConstruction(Selected))
     {Reason=TEXT("伙伴施工支持地板、屋顶、楼梯、墙类和栅栏；其他模块松开右Shift直接建造");return false;}
     if(!Hero->Research->Has(Definition->RequiredResearch)) { Reason=TEXT("尚未解锁，请在基地研究实际采集的水晶样本"); return false; }
     for(const auto& Cost:Definition->ExtraCosts) if(Hero->Inventory->Count(Cost.Key)<Cost.Value) { Reason=TEXT("需要")+UCraftingCatalog::FormatItems(Definition->ExtraCosts); return false; }
+    if(!Plan)
+    {
+        const int32 Missing=Definition->MaterialCost-Hero->Inventory->Count(EFrontierItem::Material);
+        if(Missing>0)
+        {
+            Reason=FString::Printf(TEXT("背包还差%d份材料"),Missing);
+            if(AHomeModule::SupportsConstruction(Selected))Reason+=TEXT("，按住右Shift规划工地");
+            return false;
+        }
+    }
     if(!Completing && FVector::Dist(Hero->GetActorLocation(),Transform.GetLocation())>800) { Reason=TEXT("距离过远（限8米）"); return false; }
     auto Layout=HomeLayout::Collect(GetWorld());if(Completing)Layout.RemoveAll([Completing](const FHomeModuleRecord& R){return R.Id==Completing->PersistentId;});
     auto Proposed=Candidate(Definition,Transform,FloorId);
@@ -60,14 +94,16 @@ bool UHomeBuildingComponent::ValidatePlacement(const FTransform& Transform,FGuid
     const auto Objects=FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects);
     auto Geometry=AHomeModule::PlacementParts(Selected);
     if(Plan && !Completing)Geometry.Append(AHomeModule::ConstructionParts(Selected,FloorId.IsValid()));
+    TArray<FOverlapResult> Hits;
     for(const auto& Part:Geometry)
     {
         const FVector Position=Transform.GetLocation()+Transform.GetRotation().RotateVector(Part.Center);
-        if(GetWorld()->OverlapAnyTestByObjectType(Position,Transform.GetRotation(),Objects,FCollisionShape::MakeBox(Part.Extent-FVector(1)),Params))
-        { Reason=TEXT("模块实体空间被地形、设施或生物占用"); return false; }
+        if(GetWorld()->OverlapMultiByObjectType(Hits,Position,Transform.GetRotation(),Objects,FCollisionShape::MakeBox(Part.Extent-FVector(1)),Params))
+        { Reason=PlacementObstacle(Hits,Hero); return false; }
     }
     if(!HomeLayout::ValidateTerrain(GetWorld(),Proposed,Reason)) return false;
-    Reason=TEXT("可以建造，支撑有效且空间畅通"); return true;
+    Reason=Plan && !Completing?TEXT("可以建造：左键放施工架，暂不扣料"):TEXT("可以建造，支撑有效且空间畅通");
+    return true;
 }
 AHomeModule* UHomeBuildingComponent::BuildAt(const FTransform& Transform,FGuid FloorId)
 {
@@ -90,7 +126,9 @@ AHomeModule* UHomeBuildingComponent::QueueAt(const FTransform& Transform,FGuid F
     if(!ValidatePlacement(Transform,FloorId,Reason,true)){if(Hero)Hero->Feedback=Reason;return nullptr;}
     auto* Module=GetWorld()->SpawnActorDeferred<AHomeModule>(AHomeModule::StaticClass(),Transform,nullptr,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if(!Module)return nullptr;Module->Definition=UHomeModuleDefinition::LoadDefault(Selected);Module->PersistentId=FGuid::NewGuid();Module->FloorId=FloorId;Module->bUnderConstruction=true;Module->DoorState=Selected==EHomeModuleKind::Door?1:0;Module->FinishSpawning(Transform);
-    Hero->Feedback=TEXT("已设下施工架，尚未扣料；先V选材料箱，再瞄准施工架按E派伙伴");return Module;
+    Hero->Feedback=Hero->GetDeliveryCrate()?TEXT("已放施工架，退出建造后瞄准工地按E派工"):
+        TEXT("已放施工架，未扣料。退出建造后V选料箱，瞄准工地按E派工");
+    return Module;
 }
 bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module)
 {
@@ -104,7 +142,8 @@ bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module)
     if(!Module->StorageInventory->Consume(EFrontierItem::Material,Module->Definition->MaterialCost)){Hero->Inventory->Restore(Before);return false;}
     Module->ConstructionOriginalDefinition=nullptr;
     Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ConstructionCrateId.Invalidate();Module->OnConstruction(Module->GetActorTransform());
-    Hero->Feedback=TEXT("伙伴已完成施工，材料只结算一次，模块开始提供支撑与实体阻挡");return true;
+    Hero->Feedback=FString::Printf(TEXT("%s已完工，消耗%d份材料"),*Module->Definition->DisplayName.ToString(),Module->PaidMaterials);
+    return true;
 }
 bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
 {
@@ -300,5 +339,5 @@ FString UHomeBuildingComponent::GetHint() const
     const auto* Definition=UHomeModuleDefinition::LoadDefault(Selected);
     TMap<EFrontierItem,int32> Costs;
     if(Definition) { Costs=Definition->ExtraCosts; Costs.Add(EFrontierItem::Material,Definition->MaterialCost); }
-    return FString::Printf(TEXT("房屋 %s | %s\nV选择 | 9旋转 | 8设施\nInsert替换 | 右Shift+Insert伙伴改建\n左键建造 | 右Shift+左键施工架\n右键/B取消 | X拆除或取消改建\n%s"),Definition?*Definition->DisplayName.ToString():TEXT("不可用"),*UCraftingCatalog::FormatItems(Costs),*Status);
+    return FString::Printf(TEXT("房屋 %s | %s\nV选择 | 9旋转 | 8设施\nInsert替换 | 右Shift+Insert伙伴改建\n左键放置 | 右Shift+左键施工架\n右键/B取消 | X拆除或取消改建\n%s"),Definition?*Definition->DisplayName.ToString():TEXT("不可用"),*UCraftingCatalog::FormatItems(Costs),*Status);
 }

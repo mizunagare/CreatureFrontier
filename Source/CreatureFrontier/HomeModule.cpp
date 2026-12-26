@@ -138,10 +138,12 @@ TArray<FHomePart> AHomeModule::ConstructionParts(EHomeModuleKind Kind,bool Eleva
         return {{FVector(-195,0,12),FVector(5,100,8)},{FVector(195,0,12),FVector(5,100,8)},
             {FVector(0,-95,12),FVector(190,5,8)},{FVector(0,95,12),FVector(190,5,8)},
             {FVector(0,0,12),FVector(35,25,12)}};
+    // 地面施工框和料盘落在地基厚度内，顶部不高于完工地板。
+    // 保留四边及中间料盘的实体碰撞；预览、读档、开关门仍按实际几何检查净空。
     if(Kind==EHomeModuleKind::Floor && !ElevatedFloor)
-        return {{FVector(-195,0,12),FVector(5,200,8)},{FVector(195,0,12),FVector(5,200,8)},
-            {FVector(0,-195,12),FVector(190,5,8)},{FVector(0,195,12),FVector(190,5,8)},
-            {FVector(0,0,12),FVector(35,25,12)}};
+        return {{FVector(-195,0,-1),FVector(5,200,9)},{FVector(195,0,-1),FVector(5,200,9)},
+            {FVector(0,-195,-1),FVector(190,5,9)},{FVector(0,195,-1),FVector(190,5,9)},
+            {FVector::ZeroVector,FVector(35,25,10)}};
     if(Kind==EHomeModuleKind::Roof || (Kind==EHomeModuleKind::Floor && ElevatedFloor))
         return {{FVector(-195,0,0),FVector(5,200,8)},{FVector(195,0,0),FVector(5,200,8)},
             {FVector(0,-195,0),FVector(190,5,8)},{FVector(0,195,0),FVector(190,5,8)},
@@ -176,20 +178,31 @@ bool AHomeModule::ClearsCompletedPawn(const ACharacter* Pawn,const FVector& Cent
     }
     return true;
 }
-FString AHomeModule::ConstructionStatus() const
+FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
 {
     const FString Target=ConstructionOriginalDefinition?ConstructionOriginalDefinition->DisplayName.ToString()+TEXT("→")+Definition->DisplayName.ToString():TEXT("待建")+(Definition?Definition->DisplayName.ToString():TEXT("模块"));
     const bool High=GetKind()==EHomeModuleKind::Roof || (GetKind()==EHomeModuleKind::Floor && FloorId.IsValid());
-    const TCHAR* Hint=High?TEXT("先V选料源，再瞄下层工地料箱按E派工"):TEXT("先瞄准箱子按V，再瞄准此处按E派工");
     const TCHAR* Cancel=ConstructionOriginalDefinition?TEXT("旧墙仍承重 | X取消恢复旧墙并退料"):
         GetKind()==EHomeModuleKind::Floor?TEXT("未完工不承重 | F取消任务 | X取消并退料"):GetKind()==EHomeModuleKind::Stairs?TEXT("未完工不能通行 | F取消任务 | X取消并退料"):High?TEXT("从下层施工 | F取消任务 | X取消并退料"):TEXT("F取消伙伴任务 | X取消施工并退回已交材料");
     const ACreatureCharacter* Worker=nullptr;const AHomeModule* Crate=nullptr;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(It->Construction->GetSite()==this){Worker=*It;break;}
     for(TActorIterator<AHomeModule> It(GetWorld());It;++It)if(It->PersistentId==ConstructionCrateId && !It->IsActorBeingDestroyed() && !It->bPreview && !It->bStaged && It->GetKind()==EHomeModuleKind::Storage){Crate=*It;break;}
     const int32 Stock=Crate?Crate->StorageInventory->Count(EFrontierItem::Material):0;
-    FString State=TEXT("尚未派工"),Action=Hint;
+    FString State=TEXT("尚未派工"),Action;
     // 提示只读取真实任务、携物、需求与箱内库存，不维护另一套施工状态。
-    if(Worker)
+    if(!Worker)
+    {
+        const auto* Selected=Viewer?Viewer->GetDeliveryCrate():nullptr;
+        if(Selected && Definition)
+        {
+            const int32 Available=Selected->StorageInventory->Count(EFrontierItem::Material);
+            const int32 Short=FMath::Max(0,Definition->MaterialCost-StorageInventory->Count(EFrontierItem::Material)-Available);
+            State+=Short?FString::Printf(TEXT(" | 所选箱还差%d份材料"),Short):TEXT(" | 所选箱备料充足");
+            Action=High?TEXT("瞄准下层料盘按E派工"):TEXT("瞄准此处按E派工");
+        }
+        else Action=High?TEXT("V选料箱，再瞄下层料盘按E派工"):TEXT("瞄准料箱按V，再瞄此处按E派工");
+    }
+    else
     {
         if(Worker->FeedingSite.IsValid()){State=TEXT("伙伴进食中，保留施工任务");Action=TEXT("可向原箱补料，无需重新派工");}
         else if(Worker->Activity==ECreatureActivity::Rest){State=TEXT("伙伴休息中，满足需求后复工");Action=TEXT("J喂食 | P治疗 | 原任务保留");}

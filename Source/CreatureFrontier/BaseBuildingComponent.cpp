@@ -53,7 +53,7 @@ void UBaseBuildingComponent::Toggle()
         Mesh->SetMaterial(0, PreviewMaterial);
     }
     UpdatePlacement();
-    Hero->Feedback = TEXT("建造：8 设施/房屋 | V 选择 | 左键放置 | 右键/B取消 | X 拆除");
+    Hero->Feedback = TEXT("8切换设施/房屋 | B退出建造 | X拆除");
 }
 
 void UBaseBuildingComponent::Cancel()
