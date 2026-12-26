@@ -132,10 +132,12 @@ bool UBaseBuildingComponent::ValidatePlacement(const FTransform& Transform, FStr
     if (!bRelocating && Built >= 20) { Reason = TEXT("基地最多放置20个设施"); return false; }
     const int32 Cost = GetCost(Selected);
     if (Cost == 0 || (!bRelocating && Hero->Inventory->Count(EFrontierItem::Material) < Cost)) { Reason = TEXT("材料不足"); return false; }
-    if(!HomeLayout::ClearsDoorReservations(FBox(FVector(-112,-62,-33),FVector(112,62,35)).TransformBy(Transform.ToMatrixWithScale()),HomeLayout::Collect(GetWorld())))
+    // 门扇、楼梯和读档使用同一个单位立方体。实体避让框已是世界尺寸，不再套用设施缩放。
+    const auto Layout=HomeLayout::Collect(GetWorld());
+    const FBox Body=FBox(FVector(-50),FVector(50)).TransformBy(Transform.ToMatrixWithScale());
+    if(!HomeLayout::ClearsDoorReservations(Body,Layout))
     {Reason=TEXT("设施不能占用门扇活动空间");return false;}
-    // 与读档使用同一实际设施包围盒，不能把已换算的世界尺寸再次乘以缩放。
-    if(!HomeLayout::ClearsStairReservations(FBox(FVector(-50),FVector(50)).TransformBy(Transform.ToMatrixWithScale()),HomeLayout::Collect(GetWorld())))
+    if(!HomeLayout::ClearsStairReservations(Body,Layout))
     {Reason=TEXT("设施不能占用楼梯踏步或通行净空");return false;}
     FCollisionQueryParams Params(SCENE_QUERY_STAT(BuildPlacement), false);
     if(bRelocating && IsValid(Moving))Params.AddIgnoredActor(Moving);
