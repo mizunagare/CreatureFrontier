@@ -4,7 +4,6 @@
 #include "CraftingCatalog.h"
 #include "InventoryComponent.h"
 #include "ResearchComponent.h"
-#include "BaseBuildingComponent.h"
 #include "FrontierSaveGame.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -18,7 +17,7 @@ bool AWorkStation::ValidateCraft(const FFacilitySaveRecord& Record)
     if(Record.CraftRecipe.IsNone())return Record.CraftWork==0;
     if(Record.CraftRevision<1 || Record.Specialty!=EWorkSpecialty::Crafting)return false;
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(Record.CraftRecipe):nullptr;
-    return Recipe && Catalog->Validate() && Recipe->Reward==ERecipeReward::Item && (!Recipe->bBaseOnly || FVector::Dist2D(Record.Transform.GetLocation(),UBaseBuildingComponent::BaseOrigin())<=800);
+    return Recipe && Catalog->Validate() && Recipe->Reward==ERecipeReward::Item && Recipe->CanCraftAt(Record.Transform.GetLocation());
 }
 
 int32 AWorkStation::CraftFoodDemand(ACFPlayerCharacter* Hero) const
@@ -26,7 +25,7 @@ int32 AWorkStation::CraftFoodDemand(ACFPlayerCharacter* Hero) const
     // 只补当前合法委托的缺口，不把设施当作无限囤粮仓库；旧背包委托不参与。
     if(IsActorBeingDestroyed() || !bPlayerBuilt || !PersistentId.IsValid() || RequiredSpecialty!=EWorkSpecialty::Crafting || !bCraftUsesLocalStock || CraftRecipeId.IsNone() || !IsValid(Hero) || Hero->GetWorld()!=GetWorld() || Hero->Health<=0 || !IsValid(CraftInventory) || !UInventoryComponent::Validate(CraftInventory->GetStacks()))return 0;
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
-    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || (Recipe->bBaseOnly && FVector::Dist2D(GetActorLocation(),UBaseBuildingComponent::BaseOrigin())>800))return 0;
+    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || !Recipe->CanCraftAt(GetActorLocation()))return 0;
     return FMath::Max(0,Recipe->Inputs.FindRef(EFrontierItem::Food)-CraftInventory->Count(EFrontierItem::Food));
 }
 
@@ -42,7 +41,7 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(Id):nullptr;
     if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item){Hero->Feedback=TEXT("伙伴仅能加工物品，研究和装备请自行制作");return false;}
     if(!Hero->Research->Has(Recipe->RequiredResearch)){Hero->Feedback=TEXT("尚未解锁此加工配方");return false;}
-    if(Recipe->bBaseOnly && FVector::Dist2D(GetActorLocation(),UBaseBuildingComponent::BaseOrigin())>800){Hero->Feedback=TEXT("此配方需要初始基地内的制作设施");return false;}
+    if(!Recipe->CanCraftAt(GetActorLocation())){Hero->Feedback=TEXT("此配方需要初始基地内的制作设施");return false;}
     CraftRecipeId=Id;CraftWork=0;bCraftUsesLocalStock=true;CraftWorker.Reset();Hero->Feedback=TEXT("已委托：")+Recipe->DisplayName.ToString()+TEXT(" | 从设施库存取料，产物留在设施；关闭C后E派工");return true;
 }
 
@@ -50,7 +49,19 @@ FString AWorkStation::CraftStatus() const
 {
     if(CraftRecipeId.IsNone())return TEXT("C选配方，Shift+回车委托；C面板内E存取设施物资");
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
-    return FString::Printf(TEXT("委托 %s %.1f/8\n%s"),Recipe?*Recipe->DisplayName.ToString():TEXT("配方不可用"),CraftWork,bCraftUsesLocalStock?TEXT("设施缺料或满格时等待，产物留在设施"):TEXT("旧委托：完工扣背包原料，产物入背包"));
+    const FString Title=FString::Printf(TEXT("委托 %s %.1f/8"),Recipe?*Recipe->DisplayName.ToString():TEXT("配方不可用"),CraftWork);
+    if(!bCraftUsesLocalStock)return Title+TEXT("\n旧委托：完工扣背包原料，产物入背包");
+    if(!Recipe || !CraftInventory)return Title+TEXT("\n请检查委托或设施库存");
+    TMap<EFrontierItem,int32> Missing;
+    for(const auto& Cost:Recipe->Inputs)
+    {
+        const int32 Gap=Cost.Value-CraftInventory->Count(Cost.Key);
+        if(Gap>0)Missing.Add(Cost.Key,Gap);
+    }
+    if(!Missing.IsEmpty())return Title+TEXT("\n设施还缺：")+UCraftingCatalog::FormatItems(Missing);
+    const int32 Space=UInventoryComponent::StackLimit-CraftInventory->Count(Recipe->Output)+Recipe->Inputs.FindRef(Recipe->Output);
+    if(Recipe->OutputAmount>Space)return Title+FString::Printf(TEXT("\n先取出%d份%s，腾出产物空间"),Recipe->OutputAmount-Space,*UCraftingCatalog::ItemName(Recipe->Output));
+    return Title+TEXT("\n原料已齐，成品留在设施");
 }
 
 bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,float Amount)
@@ -60,7 +71,7 @@ bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,fl
     if(GetWorld()->LineTraceSingleByChannel(Hit,Pet->GetActorLocation(),GetActorLocation()+FVector(0,0,30),ECC_Visibility,Params) && Hit.GetActor()!=this)return false;
     auto* Other=CraftWorker.Get();if(IsValid(Other) && Other!=Pet && Other->Health>0 && Other->Activity==ECreatureActivity::Work && Other->WorkSite==this)return false;
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
-    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || (Recipe->bBaseOnly && FVector::Dist2D(GetActorLocation(),UBaseBuildingComponent::BaseOrigin())>800))return false;
+    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || !Recipe->CanCraftAt(GetActorLocation()))return false;
     auto* Stock=bCraftUsesLocalStock?CraftInventory.Get():Hero->Inventory.Get();
     if(!IsValid(Stock) || !UInventoryComponent::Validate(Stock->GetStacks()))return false;
     for(const auto& Cost:Recipe->Inputs)if(Stock->Count(Cost.Key)<Cost.Value)return false;

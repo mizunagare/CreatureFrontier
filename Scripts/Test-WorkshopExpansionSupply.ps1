@@ -2,6 +2,8 @@ param(
     [Parameter(Mandatory=$true)][string]$ReadInputPath,
     [string]$BuildRoot='',
     [switch]$Courtyard,
+    [switch]$Patio,
+    [switch]$PatioRange,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -11,6 +13,12 @@ param(
     [ValidateSet('960x540','1280x720')][string]$Resolution='1280x720'
 )
 $ErrorActionPreference='Stop'
+if($PatioRange){$Patio=$true}
+if($Patio){
+    if($Resume -or $Entrance -or $MealReturn){throw '侧院设施搬迁需要原版侧院完工档'}
+    $Courtyard=$true
+    $QuickLoad=$true
+}
 if($Resume){$Courtyard=$true}
 if($MealReturn){
     if(!$Courtyard -or $Resume -or !$QuickLoad){throw '进食返程复现只接受指定的完整侧院快捷读档流程'}
@@ -38,7 +46,9 @@ $scope='加工完成现场实采灌木3、石料5，取出加工材料4，存入
 if($Courtyard){$scope='从原箱12材料继续，原工人搬料、侧院地板与栅栏施工、原门通行及恢复'}
 if($Resume){$scope='从原工人携料3、原箱9的未交料工地独立续建；不重播选址及初次派工'}
 if($Entrance){$scope='原堵路现场：背包12、设施0、箱0；仅回屋存料、出门和恢复，不重播采集或加工'}
-$record=[ordered]@{Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
+if($Patio){$scope='侧院完工档：制作台原库存搬迁、取消、转向、地板支撑及原屋核对'}
+if($PatioRange){$scope='侧院原制作台无委托合法、制种委托禁止搬出基地加工范围'}
+$record=[ordered]@{PatioRange=[bool]$PatioRange;Patio=[bool]$Patio;Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
 try {
     [pscustomobject]$record | Export-Csv (Join-Path $run 'Run.csv') -NoTypeInformation
     $sourceSlot=if($QuickLoad){'FrontierSlot.sav'}else{'SeedSupplyInput.sav'}
@@ -51,6 +61,8 @@ try {
     if($Trace){$argsList+=@('-CFRenovationTrace','-CFFarmApproachTrace','-CFFeedingApproachTrace')}
     if($QuickLoad){$argsList+='-CFWorkshopQuickLoad'}
     if($Courtyard){$argsList+='-CFWorkshopCourtyard'}
+    if($PatioRange){$argsList+='-CFPatioRange'}
+    if($Patio){$argsList+='-CFPatioLife'}
     if($Resume){$argsList+='-CFWorkshopCourtyardResume'}
     if($Preview){
         $size=$Resolution.Split('x')
@@ -73,7 +85,17 @@ try {
         if(!$loader.Success -or [IO.Path]::GetFullPath($loader.Groups[1].Value.Trim()).TrimEnd('\') -ne $saved){throw '未在独立用户目录完成暂停、确认和继续'}
     }
     $done=if($Courtyard){'WorkshopExpansionDone'}else{'WorkshopExpansionSupplied'}
-    $markers=if($Courtyard){
+    $markers=if($PatioRange){
+        $done='PatioRangeSafe'
+        'CF_PATIO_RANGE PASS free=1 protected=1 sameActor=1 order=1'
+        'CF_PATIO_WRITE_GUARD PASS rejected=1 bytesSame=1 reloaded=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-range'
+    }elseif($Patio){
+        $done='PatioMoved'
+        'CF_PATIO_REJECT PASS original=1 cancelled=1'
+        'CF_PATIO_MOVED PASS'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-relocated'
+    }elseif($Courtyard){
         if($Resume){
             if($raw -match 'CF_WORKSHOP_EXPANSION_(?:CARRY PASS|ASSIGN part=0|OCCUPIED PASS|FRAME PASS)'){throw '中途恢复不应从头派工'}
             'CF_WORKSHOP_EXPANSION_RESUME PASS carried=3 crate=9 paid=0'
@@ -116,7 +138,9 @@ try {
         if(!$shots.Success){throw '缺少本轮扩建截图目录'}
         $folder=Join-Path $saved ('ExpansionPreview/'+$shots.Groups[1].Value)
         $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
-        if(!$Resume){$scenes=@('Occupied','FloorPlan','Frame')+$scenes}
+        if($PatioRange){$scenes=@('Range')}
+        elseif($Patio){$scenes=@('Rejected','Patio','Moved')}
+        elseif(!$Resume){$scenes=@('Occupied','FloorPlan','Frame')+$scenes}
         foreach($scene in $scenes){
             $shot=Get-Item -LiteralPath (Join-Path $folder ($scene+'.png'))
             if($shot.LinkType -or $shot.Length -lt 1024 -or $shot.LastWriteTimeUtc -lt $started){throw ('截图非本轮正常输出：'+$scene)}
@@ -131,7 +155,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)

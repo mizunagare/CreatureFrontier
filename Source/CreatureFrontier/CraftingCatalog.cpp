@@ -1,5 +1,12 @@
 #include "CraftingCatalog.h"
 #include "InventoryComponent.h"
+#include "BaseBuildingComponent.h"
+
+bool FFrontierRecipe::CanCraftAt(const FVector& Position) const
+{
+    // 基地专用配方的加工半径与自建设施的建造半径不同，楼层高度不计入距离。
+    return !bBaseOnly || FVector::Dist2D(Position,UBaseBuildingComponent::BaseOrigin())<=800;
+}
 
 UCraftingCatalog* UCraftingCatalog::Load()
 { return LoadObject<UCraftingCatalog>(nullptr,TEXT("/Game/Progression/DA_CraftingCatalog.DA_CraftingCatalog")); }

@@ -18,6 +18,9 @@
 #include "ResourceNode.h"
 #include "StorageInteractionComponent.h"
 #include "WorkStation.h"
+#include "WildEncounter.h"
+#include "CraftingCatalog.h"
+#include "FarmCropComponent.h"
 #include "EngineUtils.h"
 #include "Components/CapsuleComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -47,7 +50,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
     FVector BlockedWorker;
     bool EntranceTrace=false;
     double NextCrateTrace=0;
-    bool Courtyard=false;
+    bool Courtyard=false,PatioLife=false;
     bool Restoring=false;
     bool ShiftHeld=false;
     bool Carried=false;
@@ -513,6 +516,215 @@ struct FWorkshopExpansion : FJourneyMovementQA
         return true;
     }
 
+    static FTransform Patio(){return FTransform(FRotator::ZeroRotator,FVector(0,100,5),FVector(2,1,.7));}
+    FTransform OldBench;
+    int32 InitialFood=0;
+    bool Confirmed=false;
+
+    bool StartPatio(const UFrontierSaveGame* Source)
+    {
+        for(const auto& R:House)
+        {
+            if(R.Definition.Get()->Kind==EHomeModuleKind::Floor && R.Transform.GetLocation().Equals(GroundPosition(),.1))GroundId=R.Id;
+            if(R.Definition.Get()->Kind==EHomeModuleKind::Fence && R.Transform.GetLocation().Equals(FencePosition(),.1))FenceId=R.Id;
+        }
+        if(House.Num()!=9 || Source->Facilities.Num()!=4 || !Bind() || !Ground.IsValid() || !Fence.IsValid() ||
+            Fence->FloorId!=GroundId || !HouseMatches(HomeLayout::Collect(World),0))return Finish(false,TEXT("patio-house"));
+        OldBench=Craft->GetActorTransform();Bag=Hero->Inventory->GetStacks();Workshop=Craft->CraftInventory->GetStacks();
+        InitialFood=Hero->Inventory->Count(EFrontierItem::Food);
+        UE_LOG(LogTemp,Display,TEXT("CF_PATIO_SOURCE bench=%s id=%s pose=%s yaw=%.1f bag=%s stock=%s farm=%s brush=%d/%.1f stone=%d/%.1f xp=%d/%d"),
+            *GetNameSafe(Craft.Get()),*CraftId.ToString(),*OldBench.GetLocation().ToString(),OldBench.Rotator().Yaw,*UCraftingCatalog::FormatItems(Bag),
+            *UCraftingCatalog::FormatItems(Workshop),*Farm->GetActorLocation().ToString(),Brush->Remaining,Brush->RegrowRemaining,Stone->Remaining,Stone->RegrowRemaining,Pet->Experience,Farmer->Experience);
+        if(Pet->Experience!=24 || Farmer->Experience!=44 || Pet->Cargo->Count()!=0 ||
+           Hero->Inventory->Count(Material)!=0 || Crate->StorageInventory->Count(Material)!=0 ||
+           Craft->CraftInventory->Count(EFrontierItem::Fiber)!=1 || Craft->CraftInventory->Count(EFrontierItem::Food)!=0 ||
+           Craft->CraftInventory->Count(EFrontierItem::Seeds)!=0 || Farm->Crop->IsOccupied() || Farm->StoredFood!=0 ||
+           Pet->Activity!=ECreatureActivity::Follow || Pet->WorkSite || !Craft->CraftRecipeId.IsNone())return Finish(false,TEXT("patio-source"));
+        InitialHealth=Hero->Health;
+        LastH=Hero->GetActorLocation();LastP=Pet->GetActorLocation();LastFarmer=Farmer->GetActorLocation();
+        VelocityH=Hero->GetVelocity();VelocityP=Pet->GetVelocity();VelocityFarmer=Farmer->GetVelocity();
+        At=LastTime=World->GetTimeSeconds();Deadline=FPlatformTime::Seconds()+180;
+        Input=NewObject<UHomeMovementProbe>(Hero);Input->RegisterComponent();
+        return true;
+    }
+    bool LiftBench()
+    {
+        Face(Craft->GetActorLocation()+FVector(0,-35,25));
+        if(Hero->TraceFacility()!=Craft.Get())
+        {
+            FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(PatioAim),false,Hero);
+            const auto Eye=Hero->FirstPersonCamera->GetComponentLocation();
+            World->LineTraceSingleByChannel(Hit,Eye,Eye+Hero->FirstPersonCamera->GetForwardVector()*600,ECC_Visibility,Q);
+            UE_LOG(LogTemp,Display,TEXT("CF_PATIO_SIGHT blocked=%s pet=%d impact=%s"),*GetNameSafe(Hit.GetActor()),Hit.GetActor()==Pet.Get(),*Hit.ImpactPoint.ToString());
+            return false;
+        }
+        return CFInputQA::Press(Hero,EKeys::B) &&
+            CFInputQA::Press(Hero,EKeys::Insert) && Hero->Building->IsRelocating();
+    }
+    bool CheckPatio()
+    {
+        for(TActorIterator<ACreatureCharacter> It(World);It;++It)
+            if(It->Health>0 && (!It->IsActorTickEnabled() || !It->GetActorEnableCollision() || It->GetCharacterMovement()->MovementMode==MOVE_None))return false;
+        int32 Regions=0;
+        for(TActorIterator<AWildEncounter> It(World);It;++It){++Regions;if(!It->IsActorTickEnabled())return false;}
+        return Regions==3 && Craft->PersistentId==CraftId && Ground.IsValid() && Fence.IsValid();
+    }
+
+    bool QueueSeeds()
+    {
+        const auto* Catalog=UCraftingCatalog::Load();
+        const int32 Index=Catalog?Catalog->Recipes.IndexOfByPredicate([](const FFrontierRecipe& Recipe){return Recipe.Id==TEXT("PlantingSeeds");}):INDEX_NONE;
+        Face(Craft->GetActorLocation()+FVector(0,-35,25));
+        if(Index<0 || Hero->TraceFacility()!=Craft.Get() || !CFInputQA::Press(Hero,EKeys::C) || !Hero->IsBackpackOpen())return false;
+        for(int32 I=0;I<Index;++I)if(!CFInputQA::Press(Hero,EKeys::Down))return false;
+        return CFInputQA::ShiftPress(Hero,EKeys::Enter) && Craft->bCraftUsesLocalStock && Craft->CraftRecipeId==TEXT("PlantingSeeds") &&
+            CFInputQA::Press(Hero,EKeys::C) && !Hero->IsBackpackOpen();
+    }
+
+    bool TestPatioRange()
+    {
+        const FVector Outer(-1000,-900,-50);
+        const FTransform Destination(OldBench.GetRotation(),Outer+FVector(0,0,35),OldBench.GetScale3D());
+        if(Phase==10)
+        {
+            const int32 R=Move();
+            if(R<0)return Finish(false,TEXT("range-walk"));
+            if(!R)return true;
+            if(!LiftBench())return Finish(false,TEXT("range-lift"));
+            Phase=11;
+        }
+        if(Phase==11)
+        {
+            Face(Outer);Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
+            FString Why;
+            const bool Valid=Hero->Building->ValidatePlacement(Destination,Why);
+            if(!Valid || !Hero->Building->GetPlacementTransform().Equals(Destination,.1))
+            {
+                UE_LOG(LogTemp,Display,TEXT("CF_PATIO_RANGE_PREVIEW pose=%s valid=%d reason=%s"),*Hero->Building->GetPlacementTransform().ToString(),Valid,*Why);
+                return Finish(false,TEXT("outer-not-clear"));
+            }
+            if(!CFInputQA::Press(Hero,EKeys::B) || !QueueSeeds() || !Hero->SaveProgress(TEXT("PatioValid")) ||
+                !LiftBench())return Finish(false,TEXT("range-order"));
+            Phase=12;
+        }
+        Face(Outer);Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
+        FString Reason;
+        const bool Accepted=Hero->Building->ValidatePlacement(Destination,Reason);
+        if(!Hero->Building->GetPlacementTransform().Equals(Destination,.1))return Finish(false,TEXT("range-aim"));
+        if(Photo(TEXT("Range"),Outer))return true;
+        if(!CFInputQA::Action(Hero,TEXT("Attack"),EKeys::LeftMouseButton))return Finish(false,TEXT("range-confirm"));
+        if(Accepted || !Hero->Building->IsRelocating() || !Craft->GetActorTransform().Equals(OldBench,.1))
+        {
+            const bool Moved=Craft->GetActorTransform().Equals(Destination,.1);
+            const bool Written=Hero->SaveProgress(TEXT("PatioInvalid"));
+            const bool Loaded=Written && Hero->LoadProgress(TEXT("PatioInvalid"));
+            const auto Feedback=Hero->Feedback;
+            const bool Good=Hero->LoadProgress(TEXT("PatioValid"));
+            UE_LOG(LogTemp,Display,TEXT("CF_PATIO_BAD_SAVE accepted=%d moved=%d written=%d loaded=%d control=%d feedback=%s"),Accepted,Moved,Written,Loaded,Good,*Feedback);
+            return Finish(false,TEXT("range-accepted"));
+        }
+        if(!Reason.Contains(TEXT("8米")) || !CFInputQA::Press(Hero,EKeys::B) || Craft->CraftRecipeId!=TEXT("PlantingSeeds") ||
+            Craft->CraftWork!=0 || !Hero->SaveProgress(TEXT("PatioRangeSafe")))return Finish(false,TEXT("range-state"));
+        TArray<uint8> Before,After;
+        if(!UGameplayStatics::LoadDataFromSlot(Before,TEXT("PatioRangeSafe"),0))return Finish(false,TEXT("range-read-safe"));
+        {
+            // 单独的写保护故障注入，不搬动设施，也不变更任何库存、工序或角色。
+            TGuardValue<FName> BadRecipe(Craft->CraftRecipeId,FName(TEXT("QA_MissingPatioRecipe")));
+            if(Hero->SaveProgress(TEXT("PatioRangeSafe")) || !Hero->Feedback.Contains(TEXT("原存档未覆盖")))
+                return Finish(false,TEXT("overwrote-good"));
+        }
+        if(!UGameplayStatics::LoadDataFromSlot(After,TEXT("PatioRangeSafe"),0) || Before!=After ||
+           !Hero->LoadProgress(TEXT("PatioRangeSafe")) || !Bind() || Craft->CraftRecipeId!=TEXT("PlantingSeeds") ||
+           !Craft->GetActorTransform().Equals(OldBench,.1) || !Craft->CraftInventory->GetStacks().OrderIndependentCompareEqual(Workshop) ||
+           !Hero->Inventory->GetStacks().OrderIndependentCompareEqual(Bag) || !HouseMatches(HomeLayout::Collect(World),0))
+            return Finish(false,TEXT("range-control-read"));
+        UE_LOG(LogTemp,Display,TEXT("CF_PATIO_WRITE_GUARD PASS rejected=1 bytesSame=1 reloaded=1"));
+        UE_LOG(LogTemp,Display,TEXT("CF_PATIO_RANGE PASS free=1 protected=1 sameActor=1 order=1"));
+        return Finish(true,TEXT("patio-range"));
+    }
+
+    bool PatioTick()
+    {
+        if(!CheckMovement())return false;
+        if(!CheckPatio())return Finish(false,TEXT("patio-living-world"));
+        if(FPlatformTime::Seconds()<ShotUntil)return true;
+        if(!Hero->Inventory->GetStacks().OrderIndependentCompareEqual(Bag) ||
+            !Craft->CraftInventory->GetStacks().OrderIndependentCompareEqual(Workshop) ||
+            !HouseMatches(HomeLayout::Collect(World),0) || !Craft->GetActorTransform().Equals(Confirmed?Patio():OldBench,.1))
+            return Finish(false,TEXT("patio-integrity"));
+        if(Phase==-1)
+        {
+            if(LastTime-At<2 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
+            // 搬迁和委托本身不依赖伙伴选择，真正派工时再靠近并按 L。
+            if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioRange")))
+                return Plan(FVector(-700,-700,40),10) || Finish(false,TEXT("range-plan"));
+            return Plan(FVector(-700,-700,40),4) || Finish(false,TEXT("bench-approach"));
+        }
+        if(Phase==4)
+        {
+            const int32 Status=Move();
+            if(Status<0)return Finish(false,TEXT("bench-walk"));
+            if(Status==0)return true;
+            if(!QueueSeeds() || !LiftBench())return Finish(false,TEXT("patio-lift"));
+            Phase=0;
+            return true;
+        }
+        if(Phase>=10 && Phase<=12)return TestPatioRange();
+        if(Phase==0)
+        {
+            const FVector Invalid=Farm->GetActorLocation()+FVector(0,0,25);
+            Face(Invalid);
+            Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
+            if(Photo(TEXT("Rejected"),Invalid))return true;
+            if(!CFInputQA::Action(Hero,TEXT("Attack"),EKeys::LeftMouseButton) || !Hero->Building->IsRelocating() ||
+                !Craft->GetActorTransform().Equals(OldBench,.1) || !CFInputQA::Press(Hero,EKeys::B) || Hero->Building->IsActive())
+                return Finish(false,TEXT("patio-reject-cancel"));
+            UE_LOG(LogTemp,Display,TEXT("CF_PATIO_REJECT PASS original=1 cancelled=1 reason=%s"),*Hero->Feedback);
+            if(!LiftBench())return Finish(false,TEXT("patio-again"));
+            return Plan(FVector(420,60,40),1) || Finish(false,TEXT("patio-plan"));
+        }
+        if(Phase==1)
+        {
+            const int32 Result=Move();
+            if(Result<0){TraceEntrance();return Finish(false,TEXT("patio-walk"));}
+            if(!Result)return true;
+            Phase=2;At=LastTime;
+        }
+        if(Phase==2)
+        {
+            const FVector Aim=Patio().GetLocation()-FVector(0,0,35);
+            Face(Aim);
+            Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
+            for(int32 I=0;I<4 && !Hero->Building->GetPlacementTransform().GetRotation().Equals(Patio().GetRotation(),.01);++I)
+                if(!CFInputQA::Press(Hero,EKeys::Nine))return Finish(false,TEXT("patio-rotate"));
+            FString Why;const auto Pose=Hero->Building->GetPlacementTransform();
+            if(!Pose.Equals(Patio(),.1) || !Hero->Building->ValidatePlacement(Pose,Why))
+            {
+                if(LastTime-At<1)return true;
+                UE_LOG(LogTemp,Display,TEXT("CF_PATIO_BLOCKED pose=%s why=%s hint=%s"),*Pose.ToString(),*Why,*Hero->Building->GetHint());
+                return Finish(false,TEXT("patio-preview"));
+            }
+            if(Photo(TEXT("Patio"),Aim))return true;
+            if(!CFInputQA::Action(Hero,TEXT("Attack"),EKeys::LeftMouseButton) || Hero->Building->IsActive() ||
+               !Craft.IsValid() || !Craft->GetActorTransform().Equals(Patio(),.1) ||
+               !HomeLayout::SupportsFacility(Craft->GetActorTransform(),HomeLayout::Collect(World)))
+                return Finish(false,TEXT("patio-confirm"));
+            Confirmed=true;Phase=3;At=LastTime;
+            return true;
+        }
+        if(Phase==3)
+        {
+            if(LastTime-At<1 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
+            if(Photo(TEXT("Moved"),Craft->GetActorLocation()+FVector(0,0,25)))return true;
+            if(HeroTravel<1000 || Craft->CraftRecipeId!=TEXT("PlantingSeeds") || !Craft->bCraftUsesLocalStock ||
+                Craft->CraftWork!=0 || !Hero->SaveProgress(TEXT("PatioMoved")))return Finish(false,TEXT("patio-save"));
+            UE_LOG(LogTemp,Display,TEXT("CF_PATIO_MOVED PASS id=%s travel=%.1f pet=%.1f fiber=1 spend=0 modules=9 order=1"),
+                *CraftId.ToString(),HeroTravel,PetTravel);
+            return Finish(true,TEXT("patio-relocated"));
+        }
+        return Finish(false,TEXT("patio-phase"));
+    }
+
     bool Start()
     {
         const bool Quick=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopQuickLoad"));
@@ -524,6 +736,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
             FPaths::NormalizeDirectoryName(Full);
             return Full;
         };
+        if(PatioLife && (!Quick || Restoring))return Finish(false,TEXT("patio-requires-isolated-input"));
         if(Quick && (!Courtyard || !FParse::Value(FCommandLine::Get(),TEXT("UserDir="),UserDir) ||
             UserDir.IsEmpty() || FPaths::IsRelative(UserDir) || FPaths::GetCleanFilename(Directory(UserDir))!=TEXT("Isolated") ||
             !FPaths::IsSamePath(Directory(FPaths::ProjectSavedDir()),Directory(UserDir/TEXT("Saved"))) ||
@@ -566,6 +779,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
             if(R.Definition->Form==ECreatureForm::Ember)PetId=R.Id;
             if(R.Definition->Form==ECreatureForm::Leaf)FarmerId=R.Id;
         }
+        if(PatioLife)return StartPatio(Source);
         if(!Bind())return Finish(false,TEXT("source-identities"));
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_SOURCE worker=%s farmer=%s brush=%d stone=%d material=%d fiber=%d crate=%d bag=%d house=%d"),
             *PetId.ToString(),*FarmerId.ToString(),Brush->Remaining,Stone->Remaining,Craft->CraftInventory->Count(Material),
@@ -805,6 +1019,7 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
+    S->PatioLife=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLife"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
     if(S->Preview)
@@ -814,5 +1029,5 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
     if(!S->Start())return;
-    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->Courtyard?S->YardTick():S->Tick();}));
+    FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->PatioLife?S->PatioTick():S->Courtyard?S->YardTick():S->Tick();}));
 }

@@ -28,6 +28,7 @@ struct FFrontierRecipe
     UPROPERTY(EditAnywhere,BlueprintReadOnly) int32 OutputAmount=1;
     UPROPERTY(EditAnywhere,BlueprintReadOnly) EFrontierResearch RequiredResearch=EFrontierResearch::None;
     UPROPERTY(EditAnywhere,BlueprintReadOnly) bool bBaseOnly=false;
+    bool CanCraftAt(const FVector& Position) const;
 };
 UCLASS(BlueprintType)
 class CREATUREFRONTIER_API UCraftingCatalog : public UPrimaryDataAsset

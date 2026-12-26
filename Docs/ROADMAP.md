@@ -1,5 +1,7 @@
 # 开发路线
 
+2026-12-26 修复带委托搬出加工区后可保存却无法读档的问题。基地配方统一检查水平 8 米，搬迁前提示库存缺口，写入拒绝异常委托且原槽可读。编辑器 AC9E9C28 三项、Windows `F:\CreatureFrontierBuilds\WorkshopSafeguard\Windows\CreatureFrontier.exe`（2CFAA3F3）六项通过，各检查 7 帧；侧院实档搬迁保留委托、1 纤维和原屋。未验证侧院后续生产，不自动修复历史损坏档。见 [设施搬迁](FACILITY_MOVE.md)。
+
 2026-12-26 修复设施建造／搬迁门前误拒：与读档统一用真实台面检查门扇净空，不再重复乘缩放。原留空 72 厘米处由误拒转为允许；侵入 28 厘米仍拒，转向后余 22 厘米可用。编辑器 497BFA7D 与 Windows `F:\CreatureFrontierBuilds\DoorClearance\Windows\CreatureFrontier.exe`（DEA070F7）同一组逻辑夹具通过，后者另过门开关、存读、通行七进程。未改变碰撞体和存档。见 [设施搬迁](FACILITY_MOVE.md)。
 
 2026-12-26 回运满仓修复：等候时保货、保体力，仍消耗饱食度，寻路与正常交付不减免。原野外实采档加明确满格夹具复现 4.501 秒损失 6.751；修复后旧失败档及 Windows 自身等待档均可重启继续，腾位后整批自动送达。储物箱剩两格时不拆分三份货。编辑器 F8E92EA1 三项、Windows `F:\CreatureFrontierBuilds\CargoPatience\Windows\CreatureFrontier.exe`（FA10A89F）五项通过，包括无注入在途恢复。详见 [采集回运](CARGO_DELIVERY.md)，非全流程重玩或图形验收。

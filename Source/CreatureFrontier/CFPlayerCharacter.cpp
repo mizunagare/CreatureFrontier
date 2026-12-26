@@ -216,6 +216,12 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
             Record.CraftRevision=It->bCraftUsesLocalStock?2:1;Record.CraftRecipe=It->CraftRecipeId;Record.CraftWork=It->CraftWork;
             Record.bCraftUsesLocalStock=It->bCraftUsesLocalStock;
             Record.CraftStockRevision=1;Record.CraftStock=It->CraftInventory->GetStacks();
+            // 不能让无效加工状态覆盖玩家上一次可用存档。
+            if(!AWorkStation::ValidateCraft(Record))
+            {
+                Feedback=TEXT("保存失败：制作委托或库存异常，原存档未覆盖");
+                return false;
+            }
             Save->Facilities.Add(Record);
         }
     const bool bSaved = UGameplayStatics::SaveGameToSlot(Save, Slot, 0);

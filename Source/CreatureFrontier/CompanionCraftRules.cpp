@@ -91,11 +91,11 @@ void RunCompanionCraftRules(UWorld* World,ACFPlayerCharacter* Hero)
     Hero->ToggleBackpack();
     const bool LocalOrder=Site->ToggleCraftOrder(Hero,TEXT("Medicine")) && Site->bCraftUsesLocalStock;
     Pet->SetActivity(ECreatureActivity::Work);
-    const bool LocalMissing=!Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==0;
+    const bool LocalMissing=!Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==0 && Site->CraftStatus().Contains(TEXT("设施还缺：5 材料"));
     Site->CraftInventory->Restore({{EFrontierItem::Material,5},{EFrontierItem::Medicine,999}});
-    const bool LocalFull=!Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==0;
+    const bool LocalFull=!Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==0 && Site->CraftStatus().Contains(TEXT("先取出1份药品"));
     Site->CraftInventory->Restore({{EFrontierItem::Material,5}});
-    const bool LocalPartial=Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==2 && Site->CraftInventory->Count(EFrontierItem::Material)==5;
+    const bool LocalPartial=Site->CraftStatus().Contains(TEXT("原料已齐")) && Site->WorkCraft(Pet,Hero,2) && Site->CraftWork==2 && Site->CraftInventory->Count(EFrontierItem::Material)==5;
     const bool LocalCancel=Site->ToggleCraftOrder(Hero,TEXT("Medicine")) && !Site->bCraftUsesLocalStock && Site->CraftRecipeId.IsNone() && Site->CraftWork==0 && Site->CraftInventory->Count(EFrontierItem::Material)==5;
     const bool LocalReorder=Site->ToggleCraftOrder(Hero,TEXT("Medicine"));Pet->SetActivity(ECreatureActivity::Work);
     const bool LocalFinish=Site->WorkCraft(Pet,Hero,8) && Site->CraftInventory->Count(EFrontierItem::Material)==0 && Site->CraftInventory->Count(EFrontierItem::Medicine)==1 && Pet->Experience==2 && Site->CraftRecipeId.IsNone() && !Site->bCraftUsesLocalStock && !Site->WorkCraft(Pet,Hero,8) && Hero->Inventory->GetStacks().OrderIndependentCompareEqual(OldBag);

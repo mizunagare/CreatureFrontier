@@ -1,5 +1,6 @@
 #include "BaseBuildingComponent.h"
 #include "FrontierChinese.h"
+#include "CraftingCatalog.h"
 #include "FarmCropComponent.h"
 #include "CFPlayerCharacter.h"
 #include "Camera/CameraComponent.h"
@@ -102,7 +103,7 @@ void UBaseBuildingComponent::ReplaceHome()
     if(!IsValid(Site) || Site->IsActorBeingDestroyed() || !Site->bPlayerBuilt || !Site->PersistentId.IsValid() || Site->GetWorld()!=GetWorld() || Hero->GetDistanceTo(Site)>600)
     {Hero->Feedback=TEXT("请瞄准6米内的自建设施，Insert开始搬迁");return;}
     bRelocating=true;RelocatingStation=Site;Selected=Site->RequiredSpecialty;FacilityYaw=Site->GetActorRotation().Yaw;bManualFacilityRotation=true;UpdatePlacement();
-    Hero->Feedback=TEXT("搬迁预览：9旋转，左键确认，右键/B取消；原设施仍在原位");
+    Hero->Feedback=TEXT("搬迁预览，原设施仍在原位\n9旋转 | 左键确认 | 右键或B取消");
 }
 
 void UBaseBuildingComponent::ConfirmRelocation()
@@ -115,7 +116,7 @@ void UBaseBuildingComponent::ConfirmRelocation()
     if(!Site->SetActorTransform(Placement,false,nullptr,ETeleportType::None) || !Site->GetActorTransform().Equals(Placement,.01))
     {Site->SetActorTransform(Before,false,nullptr,ETeleportType::None);Hero->Feedback=TEXT("搬迁失败，原设施保持原位");return;}
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)It->HandleWorkSiteMoved(Site);
-    Cancel();Hero->Feedback=TEXT("设施已搬迁，库存、委托和伙伴指派保持；未消耗材料");
+    Cancel();Hero->Feedback=TEXT("搬迁完成，未消耗材料\n库存、委托和伙伴指派已保留");
 }
 
 bool UBaseBuildingComponent::ValidatePlacement(const FTransform& Transform, FString& Reason) const
@@ -127,6 +128,14 @@ bool UBaseBuildingComponent::ValidatePlacement(const FTransform& Transform, FStr
     {Reason=TEXT("搬迁目标已失效");return false;}
     if (!IsBuildTransformValid(Transform)) { Reason = TEXT("请使用初始基地12米内的平地"); return false; }
     if (FVector::Dist(Hero->GetActorLocation(),Transform.GetLocation()) > 800) { Reason = TEXT("距离过远（限8米）"); return false; }
+    if(bRelocating && !Moving->CraftRecipeId.IsNone())
+    {
+        const auto* Catalog=UCraftingCatalog::Load();
+        const auto* Recipe=Catalog?Catalog->Find(Moving->CraftRecipeId):nullptr;
+        if(!Recipe){Reason=TEXT("委托配方不可用，请先取消委托");return false;}
+        if(!Recipe->CanCraftAt(Transform.GetLocation()))
+        {Reason=TEXT("此委托限基地中心8米内\n请移近或先取消加工委托");return false;}
+    }
     int32 Built = 0;
     for (TActorIterator<AWorkStation> It(GetWorld()); It; ++It) if (It->bPlayerBuilt) ++Built;
     if (!bRelocating && Built >= 20) { Reason = TEXT("基地最多放置20个设施"); return false; }
@@ -252,7 +261,13 @@ void UBaseBuildingComponent::Dismantle()
 FString UBaseBuildingComponent::GetHint() const
 {
     if(bHomeMode) return CastChecked<ACFPlayerCharacter>(GetOwner())->HomeBuilding->GetHint();
-    if(bRelocating)return FString::Printf(TEXT("搬迁 %s | 9旋转 | 左键确认 | B取消\n保留库存、委托和指派，不消耗材料\n%s"),*FrontierChinese::Specialty(Selected),*Status);
+    if(bRelocating)
+    {
+        const FString Base=FString::Printf(TEXT("搬迁 %s | 9旋转 | 左键确认 | B取消\n保留库存、委托和指派，不消耗材料"),*FrontierChinese::Specialty(Selected));
+        const auto* Site=RelocatingStation.Get();
+        const FString Order=Site && !Site->CraftRecipeId.IsNone()?TEXT("\n")+Site->CraftStatus():FString();
+        return Base+Order+TEXT("\n")+Status;
+    }
     return FString::Printf(TEXT("设施 %s（%d材料）| V 选择 | 8 房屋\n9 旋转 | 朝向%d（%s）| Insert搬迁\n%s"),
         *FrontierChinese::Specialty(Selected),GetCost(Selected),FMath::RoundToInt(FRotator::ClampAxis(Placement.Rotator().Yaw)),bManualFacilityRotation?TEXT("手动"):TEXT("随视角"),*Status);
 }
