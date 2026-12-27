@@ -244,6 +244,22 @@ void ACreatureCharacter::NavigateTo(const FVector& Destination, float Acceptance
         { StopNavigation(); return; }
         Acceptance=160.f; // 退回主人位置时保留个人空间。
     }
+    // 室内侧让队位可能落在外墙另一侧或屋顶。先走到主人所在一侧，不追逐隔墙的投影。
+    if(Activity==ECreatureActivity::Follow && !Feeding && !bHasFollowPathDetour && Tamer && Tamer->GetPawn())
+    {
+        const APawn* OwnerPawn=Tamer->GetPawn();
+        FHitResult Obstacle;
+        FCollisionQueryParams Sight(SCENE_QUERY_STAT(FollowSlotWall),false,OwnerPawn);
+        Sight.AddIgnoredActor(this);
+        const FVector Start=OwnerPawn->GetActorLocation();
+        const FVector End=Projected.Location+FVector(0,0,GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
+        if(GetWorld()->LineTraceSingleByChannel(Obstacle,Start,End,ECC_Visibility,Sight) && Cast<AHomeModule>(Obstacle.GetActor()))
+        {
+            FNavLocation Near;
+            if(Nav->ProjectPointToNavigation(Start,Near,FVector(80,80,120)))
+            {Projected=Near;Acceptance=140.f;}
+        }
+    }
     const auto Result=AI->MoveToLocation(Projected.Location, Acceptance, false, true, false, false, nullptr, false);
     if(FParse::Param(FCommandLine::Get(),TEXT("CFHollowDetourTrace")))
         UE_LOG(LogTemp,Display,TEXT("CF_DETOUR_MOVE active=%d goal=%s projected=%s result=%d actor=%s"),bHasFollowPathDetour,*NavigationGoal.ToString(),*Projected.Location.ToString(),static_cast<int32>(Result),*GetName());
@@ -311,6 +327,7 @@ void ACreatureCharacter::Tick(float DeltaSeconds)
         if(!Cargo->ValidateOrder()) return;
         Nutrition = FMath::Max(0.0f,Nutrition - DeltaSeconds*(Activity == ECreatureActivity::Work ? .35f : Activity == ECreatureActivity::Rest ? .04f : .08f));
         if (TickAutoFeeding()) return;
+        if(TickMealRun(DeltaSeconds,OwnerPlayer))return;
         if(Construction->TickWork(DeltaSeconds,OwnerPlayer))return;
         if (Nutrition <= 0 && Activity == ECreatureActivity::Work)
         {

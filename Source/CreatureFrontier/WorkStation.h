@@ -34,6 +34,7 @@ public:
     FString CraftStatus() const;
     void ReportCraftPath(class ACreatureCharacter* Pet,bool Reachable);
     int32 CraftFoodDemand(class ACFPlayerCharacter* Hero) const;
+    int32 SpareMeals() const;
     static bool ValidateCraft(const struct FFacilitySaveRecord& Record);
     static bool ValidateCraftReliefs(const class UFrontierSaveGame& Save);
     class ACreatureCharacter* GetCraftHelper() const;

@@ -27,7 +27,7 @@ bool UCompanionConstructionComponent::Assign(AHomeModule* Site,AActor* Source,AC
 {
     auto* Pet=Cast<ACreatureCharacter>(GetOwner());
     if(!Pet || !Hero || !Pet->HasAuthority() || Pet->Health<=0 || Hero->Health<=0 || UGameplayStatics::IsGamePaused(this) || Pet->Tamer!=Hero->GetController() ||
-        Pet->Disposition!=ECreatureDisposition::Tamed || Pet->CarriedFood>0 || Pet->CarriedSeeds>0 || Pet->Cargo->IsPickup() || (Pet->Cargo->Count()>0 && GetSite()!=Site) || !IsValid(Site) || Site->IsActorBeingDestroyed() ||
+        Pet->Disposition!=ECreatureDisposition::Tamed || Pet->HasMealRun() || Pet->CarriedFood>0 || Pet->CarriedSeeds>0 || Pet->Cargo->IsPickup() || (Pet->Cargo->Count()>0 && GetSite()!=Site) || !IsValid(Site) || Site->IsActorBeingDestroyed() ||
         !Site->bUnderConstruction || !Site->Definition || !Site->Definition->IsValidDefinition() || !Site->PersistentId.IsValid() || Site->bPreview || Site->bStaged ||
         Site->GetWorld()!=GetWorld() || Hero->GetWorld()!=GetWorld())return false;
     const FConstructionSupply Supply=FConstructionSupply::Inspect(Source);

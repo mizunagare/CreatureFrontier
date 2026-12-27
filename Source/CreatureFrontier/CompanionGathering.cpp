@@ -28,7 +28,7 @@ void ACreatureCharacter::HandleWorkSiteMoved(AWorkStation* Site)
 
 bool ACreatureCharacter::AssignFieldResource(AResourceNode* Node)
 {
-    if(!HasAuthority() || Health<=0 || CarriedSeeds>0 || Disposition!=ECreatureDisposition::Tamed || !IsValid(Node) ||
+    if(!HasAuthority() || Health<=0 || CarriedSeeds>0 || HasMealRun() || HasPackedMeal() || Disposition!=ECreatureDisposition::Tamed || !IsValid(Node) ||
         Node->GetWorld()!=GetWorld() || !Node->Definition || !Node->Definition->IsValidDefinition()) return false;
     CancelCraftRelief();
     Construction->Cancel();Cargo->CancelOrder();
@@ -38,6 +38,8 @@ bool ACreatureCharacter::AssignFieldResource(AResourceNode* Node)
 }
 void ACreatureCharacter::CancelFieldResource()
 {
+    // 召回只撤销送达目标，已从台里取走的这一份仍随身携带。
+    if(HasMealRun()){MealTrough.Reset();bMealBlocked=false;WorkSite=nullptr;StopNavigation();}
     CancelCraftRelief();
     Construction->Cancel();
     FieldResource.Reset(); ResetGathering(); Cargo->CancelOrder();
@@ -118,6 +120,7 @@ void ACreatureCharacter::ResetGathering()
 }
 FString ACreatureCharacter::GetGatheringStatus() const
 {
+    if(HasMealRun() || HasPackedMeal())return MealStatus();
     if(IsValid(WorkSite) && WorkSite->RequiredSpecialty==EWorkSpecialty::Crafting && !WorkSite->CraftRecipeId.IsNone())return WorkSite->CraftStatus();
     const FString CargoStatus=Cargo->Status(); if(!CargoStatus.IsEmpty()) return CargoStatus;
     if(auto* Field=FieldResource.Get())

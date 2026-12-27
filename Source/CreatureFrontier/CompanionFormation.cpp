@@ -315,7 +315,8 @@ FVector ACreatureCharacter::GetFollowDestination() const
         const float CrossingY=Current.Y+(Side-Current.Y)*(Current.X/(Current.X-Local.X));
         if(FMath::Abs(CrossingY)<Clearance)
         {
-            const float Direction=Side<0?-1.f:Side>0?1.f:Current.Y<0?-1.f:1.f;
+            // 主人一直瞄着中央伙伴时，左右偏差只有浮点噪声。给正面接近一个稳定的绕行侧。
+            const float Direction=Side<0?-1.f:Side>0?1.f:Current.Y< -2.f?-1.f:1.f;
             return FindFollowApproach(Hero->GetActorLocation()+Facing.RotateVector(FVector(0,Direction*(Clearance+70),0)));
         }
     }

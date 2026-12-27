@@ -100,7 +100,9 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
             const auto Job=Creature->GetGatheringStatus();if(!Job.IsEmpty())Rows.Add({Job,Yellow,2});
             if(Creature->FeedingSite.IsValid())Rows.Add({TEXT("寻找食物中，保留工作指派"),Yellow});
             else if(Creature->bResumeWorkAfterRest)Rows.Add({TEXT("自动休息：体力80 / 饱食20 / 生命80%后复工"),Yellow,2});
-            if(Creature->CarriedFood>0 || Creature->CarriedSeeds>0 || Creature->Cargo->Count()>0)Rows.Add({FString::Printf(TEXT("携带食物 %d | 资源 %d | 种子 %d | Z 取回（6米）"),Creature->CarriedFood,Creature->Cargo->Count(),Creature->CarriedSeeds),Yellow});
+            if(Creature->HasMealRun() && Creature->HasPackedMeal())Rows.Add({TEXT("对准伙伴按Z取回并结束送餐（6米）"),Yellow});
+            else if(!Creature->HasPackedMeal() && (Creature->CarriedFood>0 || Creature->CarriedSeeds>0 || Creature->Cargo->Count()>0))
+                Rows.Add({FString::Printf(TEXT("携带食物 %d | 资源 %d | 种子 %d | Z 取回（6米）"),Creature->CarriedFood,Creature->Cargo->Count(),Creature->CarriedSeeds),Yellow});
             Rows.Add({FString::Printf(TEXT("亲密 %d/100 | 照料冷却 %.0f秒"),Creature->BondPoints,FMath::CeilToFloat(Creature->PettingCooldown)),Green});
             Rows.Add({Creature->Personality->GetSummary(),Blue});Rows.Add({Creature->Memory->GetSummary(),Blue,2});
             const auto RescueSummary=Creature->Memory->GetRescueSummary();if(!RescueSummary.IsEmpty())Rows.Add({RescueSummary,Blue,2});
@@ -169,9 +171,18 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
                 Rows.Add({TEXT("帮工中 | 完工或撤单后回原运输站\nF 召回帮工伙伴并取消返岗"),Green,2});
             else if (Site->bCraftUsesLocalStock)
                 Rows.Add({TEXT("Shift+E：空闲运输伙伴帮工后返岗\nV选台，L单选跟随伙伴，对资源Shift+E备料"),Yellow,2});
+            else if(Site->SpareMeals()>0)Rows.Add({TEXT("V选台，L单选伙伴，对食槽Shift+E送1份"),Yellow,2});
             else Rows.Add({TEXT("选定后瞄准工地或资源点按E派工"),Yellow,2});
         }
-        Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});
+        if(Type==EWorkSpecialty::Feeding && Site->bPlayerBuilt)
+        {
+            FString Status=TEXT("V选制作台，L单选空手伙伴\nShift+E 从台内送1份余粮（10米）");
+            for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+                if(It->UsesMealStation(Site)){Status=It->GetCreatureName()+TEXT("：")+It->MealStatus();break;}
+            Rows.Add({Status,Green,2});
+            Rows.Add({TEXT("T 休息后续送 | F 召回 | 对伙伴Z取回"),Yellow,2});
+        }
+        else Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});
     }
     if(!Rows.IsEmpty())
     {

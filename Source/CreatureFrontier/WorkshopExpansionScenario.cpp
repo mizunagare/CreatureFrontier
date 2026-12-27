@@ -774,7 +774,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
         }
         const FString Slot=Quick?TEXT("FrontierSlot"):TEXT("SeedSupplyInput");
         const auto* Source=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(Slot,0));
-        if(!Source || Source->FormatVersion!=FrontierCurrentSaveVersion || !(Quick?LoadQuickSlot():Hero->LoadProgress(Slot)))
+        if(!Source || Source->FormatVersion<39 || Source->FormatVersion>FrontierCurrentSaveVersion || !(Quick?LoadQuickSlot():Hero->LoadProgress(Slot)))
             return Finish(false,TEXT("source-load"));
         House=Source->HomeModules;
         if(NorthPassage)
@@ -1065,11 +1065,12 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioPickupChecks.inl"
 #include "PatioPassageScenario.inl"
 #include "PatioLatchScenario.inl"
+#include "PatioMealScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioLatch>();
+    auto S=MakeShared<FPatioMeal>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
@@ -1090,6 +1091,12 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
     if (!S->Start()) return;
     if(S->NorthPassage)
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioMeal")))
+        {
+            if(!S->StartMeal())return;
+            FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickMeal();}));
+            return;
+        }
         if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioLatch")))
         {
             if(!S->StartLatch())return;

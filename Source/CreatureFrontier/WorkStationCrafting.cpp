@@ -43,7 +43,7 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
         bool Returned=false;
         for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
         {
-            if (It->WorkSite!=this || It->Tamer!=Hero->GetController() || (It->Activity!=ECreatureActivity::Work && !It->bResumeWorkAfterRest)) continue;
+            if (It->HasMealRun() || It->WorkSite!=this || It->Tamer!=Hero->GetController() || (It->Activity!=ECreatureActivity::Work && !It->bResumeWorkAfterRest)) continue;
             if (It->ResumeTransportAfterCraft()) { Returned=true; continue; }
             It->bResumeWorkAfterRest=false;
             It->SetActivity(ECreatureActivity::Rest);
@@ -94,7 +94,7 @@ FString AWorkStation::CraftStatus() const
     if(!Missing.IsEmpty())return Title+TEXT("\n设施还缺：")+UCraftingCatalog::FormatItems(Missing);
     const int32 Space=UInventoryComponent::StackLimit-CraftInventory->Count(Recipe->Output)+Recipe->Inputs.FindRef(Recipe->Output);
     if(Recipe->OutputAmount>Space)return Title+FString::Printf(TEXT("\n先取出%d份%s，腾出产物空间"),Recipe->OutputAmount-Space,*UCraftingCatalog::ItemName(Recipe->Output));
-    if(const auto* Waiting=StrandedWorker.Get(); Waiting && Waiting->WorkSite==this && Waiting->Health>0 &&
+    if(const auto* Waiting=StrandedWorker.Get(); Waiting && !Waiting->HasMealRun() && Waiting->WorkSite==this && Waiting->Health>0 &&
         Waiting->Activity==ECreatureActivity::Work && GetWorld()->GetTimeSeconds()-LastBlockedAt<1.25)
         return Title+TEXT("\n伙伴暂时到不了，委托保留\n请开门或清理通路");
     return Title+TEXT("\n原料已齐，成品留在设施");
@@ -114,10 +114,10 @@ const FFrontierRecipe* AWorkStation::ReadyCraftRecipe(ACFPlayerCharacter* Hero) 
 
 bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,float Amount)
 {
-    if(!HasAuthority() || IsActorBeingDestroyed() || !bPlayerBuilt || RequiredSpecialty!=EWorkSpecialty::Crafting || CraftRecipeId.IsNone() || !IsValid(Pet) || !IsValid(Hero) || Pet->GetWorld()!=GetWorld() || Hero->GetWorld()!=GetWorld() || Hero->Health<=0 || Pet->Health<=0 || Pet->Disposition!=ECreatureDisposition::Tamed || Pet->Tamer!=Hero->GetController() || Pet->Activity!=ECreatureActivity::Work || Pet->WorkSite!=this || !FMath::IsFinite(Amount) || Amount<=0 || Pet->GetDistanceTo(this)>220 || UGameplayStatics::IsGamePaused(this))return false;
+    if(!HasAuthority() || IsActorBeingDestroyed() || !bPlayerBuilt || RequiredSpecialty!=EWorkSpecialty::Crafting || CraftRecipeId.IsNone() || !IsValid(Pet) || !IsValid(Hero) || Pet->GetWorld()!=GetWorld() || Hero->GetWorld()!=GetWorld() || Hero->Health<=0 || Pet->Health<=0 || Pet->Disposition!=ECreatureDisposition::Tamed || Pet->Tamer!=Hero->GetController() || Pet->HasMealRun() || Pet->Activity!=ECreatureActivity::Work || Pet->WorkSite!=this || !FMath::IsFinite(Amount) || Amount<=0 || Pet->GetDistanceTo(this)>220 || UGameplayStatics::IsGamePaused(this))return false;
     FHitResult Hit;FCollisionQueryParams Params(SCENE_QUERY_STAT(CraftWorkerSight),false,Pet);
     if(GetWorld()->LineTraceSingleByChannel(Hit,Pet->GetActorLocation(),GetActorLocation()+FVector(0,0,30),ECC_Visibility,Params) && Hit.GetActor()!=this)return false;
-    auto* Other=CraftWorker.Get();if(IsValid(Other) && Other!=Pet && Other->Health>0 && Other->Activity==ECreatureActivity::Work && Other->WorkSite==this)return false;
+    auto* Other=CraftWorker.Get();if(IsValid(Other) && Other!=Pet && !Other->HasMealRun() && Other->Health>0 && Other->Activity==ECreatureActivity::Work && Other->WorkSite==this)return false;
     const auto* Recipe=ReadyCraftRecipe(Hero);
     if(!Recipe)return false;
     auto* Stock=bCraftUsesLocalStock?CraftInventory.Get():Hero->Inventory.Get();

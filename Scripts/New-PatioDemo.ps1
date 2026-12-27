@@ -5,7 +5,8 @@ param(
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns,
     [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PassageRuns,
-    [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$LatchRuns
+    [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$LatchRuns,
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$MealRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
@@ -13,6 +14,7 @@ if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在
 if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十段和第十一段携料休息'}
 if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的原栅栏建成档接续'}
 if($PassageRuns -and !$PickupRuns){throw '北门改建只能从第十七段的四份建材档接续'}
+if($MealRuns -and !$LatchRuns){throw '送餐必须从第二十六段的制作台完工档开始'}
 if($LatchRuns -and !$PassageRuns){throw '安装木门必须接续第二十一段的饭后档'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
@@ -79,6 +81,14 @@ if($LatchRuns){
         @{Folder='PatioDoorHeld';Title='24 伙伴等在屋里，开北门';Run=$LatchRuns[2];Parent=22;Supply='LatchFit'},
         @{Folder='PatioDoorWorking';Title='25 伙伴在屋外加工，等候收货';Run=$LatchRuns[3];Parent=23;Supply='LatchOpen'},
         @{Folder='PatioDoorDone';Title='26 双门已关，台上有一份食物';Run=$LatchRuns[4];Parent=24;Supply='LatchFinish'}
+    )
+}
+if($MealRuns){
+    # 送达和召回是同一餐的两种选择。只把未经过故障注入的自然现场交给玩家。
+    $chapters+=@(
+        @{Folder='PatioMealHeld';Title='27 伙伴在门外送餐，开北门';Run=$MealRuns[0];Parent=25;Supply='MealPack'},
+        @{Folder='PatioMealDone';Title='28 饭后，伙伴回到农圃';Run=$MealRuns[1];Parent=26;Supply='MealServe'},
+        @{Folder='PatioMealOff';Title='29 改主意了，找伙伴取回餐食';Run=$MealRuns[2];Parent=25;Supply='MealRecall'}
     )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。

@@ -17,7 +17,7 @@ class UCreatureDefinition;
 class UResourceDefinition;
 
 // 写盘与当前版本上限共用；历史迁移边界继续使用其原始版本号。
-inline constexpr int32 FrontierCurrentSaveVersion=39;
+inline constexpr int32 FrontierCurrentSaveVersion=40;
 
 USTRUCT()
 struct FResourceSaveRecord
@@ -61,6 +61,9 @@ struct FCreatureSaveRecord
     UPROPERTY() float MeleeCooldown = 0.0f;
     UPROPERTY() bool bOwned = false;
     UPROPERTY() int32 CarriedFood=0;
+    // 版本40：指定食槽的一趟送餐。取餐前工作点是台子，取餐后工作点就是食槽。
+    UPROPERTY() FGuid MealTroughId;
+    UPROPERTY() bool bPackedMeal=false;
     // 旧记录缺字段时为0，不补发种子；修订1允许保留取消任务后的携种。
     UPROPERTY() uint8 SeedCargoVersion=0;
     UPROPERTY() int32 CarriedSeeds=0;

@@ -81,6 +81,8 @@ FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
     if(auto* Workshop=GetDeliveryWorkshop())
     {
         const auto Supply=FConstructionSupply::Inspect(Workshop);
+        if(!Building->IsActive() && Workshop->SpareMeals()>0)
+            return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n余粮%d | L单选，对食槽Shift+E送1份"),Supply.Available(),Supply.Reserved,Workshop->SpareMeals());
         const TCHAR* Next=Building->IsActive()?TEXT("B退出建造后，瞄准工地按E派工"):TEXT("工地或资源点E派工 | 对空V清除");
         return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n%s"),Supply.Available(),Supply.Reserved,Next);
     }
@@ -210,6 +212,7 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
         Record.FieldResourceId=It->GetFieldResource()?It->GetFieldResource()->PersistentId:FGuid();
         Record.ConstructionModuleId=It->Construction->GetSite()?It->Construction->GetSite()->PersistentId:FGuid();
         It->Cargo->WriteSnapshot(Record);
+        It->WriteMealRun(Record);
         Save->Creatures.Add(Record);
     }
     for (TActorIterator<AWildEncounter> It(GetWorld()); It; ++It)
@@ -255,6 +258,8 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
     { Feedback=TEXT("保存失败：帮工或返岗记录异常，原存档未覆盖"); return false; }
     if(!UCompanionCargoComponent::ValidatePickups(*Save))
     { Feedback=TEXT("保存失败：单趟备料异常，原存档未覆盖");return false; }
+    if(!ACreatureCharacter::ValidateMealRuns(*Save))
+    { Feedback=TEXT("保存失败：送餐记录异常，原存档未覆盖");return false; }
     if(!FConstructionSupply::ValidSources(*Save))
     { Feedback=TEXT("保存失败：施工任务或料源异常，原存档未覆盖");return false; }
     const bool bSaved = UGameplayStatics::SaveGameToSlot(Save, Slot, 0);
@@ -342,6 +347,8 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
     if(!ResourceRestore.Stage(Save)) { Feedback=TEXT("资源快照无效或不可用，世界未改变"); return false; }
     if(!UCompanionCargoComponent::ValidatePickups(*Save))
     { Feedback=TEXT("单趟备料记录无效，世界未改变");return false; }
+    if(!ACreatureCharacter::ValidateMealRuns(*Save))
+    { Feedback=TEXT("送餐记录无效，世界未改变");return false; }
     TSet<FGuid> CreatureIds;
     for(auto& Record:Save->Creatures)
     {
@@ -536,10 +543,11 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
         if (Record.WorkSiteId.IsValid())
             for (auto* Site : RestoredBuilt) if (Site->PersistentId == Record.WorkSiteId) { Pet->WorkSite = Site; break; }
         Pet->Construction->Restore(HomeRestore.Find(Record.ConstructionModuleId));
+        Pet->RestoreMealRun(Record,RestoredBuilt);
         if (Pet->Activity == ECreatureActivity::Work && !IsValid(Pet->WorkSite) && !Pet->GetFieldResource() && !Pet->Construction->GetSite())
             Pet->Activity = Record.bOwned ? ECreatureActivity::Follow : ECreatureActivity::Idle;
         Pet->bResumeWorkAfterRest = Record.bResumeWorkAfterRest && Record.bOwned && Pet->Health > 0 && Pet->Activity == ECreatureActivity::Rest &&
-            (Pet->Construction->GetSite() || Pet->GetFieldResource() || (IsValid(Pet->WorkSite) && Pet->WorkSite->RequiredSpecialty != EWorkSpecialty::Feeding));
+            (Pet->HasMealRun() || Pet->Construction->GetSite() || Pet->GetFieldResource() || (IsValid(Pet->WorkSite) && Pet->WorkSite->RequiredSpecialty != EWorkSpecialty::Feeding));
         AWorkStation* DeliveryWorkshop=nullptr;
         for(auto* Facility:RestoredBuilt)if(Facility->PersistentId==Record.DeliveryWorkshopId){DeliveryWorkshop=Facility;break;}
         Pet->Cargo->RestoreSnapshot(Record,HomeRestore.Find(Record.DeliveryCrateId),DeliveryWorkshop);
@@ -632,9 +640,11 @@ void ACFPlayerCharacter::CommandFollow()
 {
     if (Health <= 0.0f) return;
     int32 Count = 0;
+    bool Packed=false;
     for (TActorIterator<ACreatureCharacter> It(GetWorld()); It; ++It)
-        if (IsCommandTarget(*It)) { It->ClearCombatOrders(); It->WorkSite = nullptr; It->SetActivity(ECreatureActivity::Follow); ++Count; }
+        if (IsCommandTarget(*It)) { Packed|=It->HasPackedMeal();It->ClearCombatOrders(); It->WorkSite = nullptr; It->SetActivity(ECreatureActivity::Follow); ++Count; }
     Feedback = FString::Printf(TEXT("%d 位受指挥伙伴正在跟随 | %s"),Count,*GetCommandScopeText());
+    if(Packed)Feedback+=TEXT("\n餐食仍在伙伴身上，靠近按Z取回");
 }
 
 void ACFPlayerCharacter::CommandFocus()
@@ -697,16 +707,22 @@ void ACFPlayerCharacter::CommandWork()
     const FVector Start=FirstPersonCamera->GetComponentLocation();
     GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,Params);
     // 普通派工不能把单趟改成连续采集，也不能带走工地材料。
-    int32 KeptBuilders=0,KeptPickups=0;
+    int32 KeptBuilders=0,KeptPickups=0,KeptMeals=0;
     auto KeepOrder=[&](ACreatureCharacter* Pet)
     {
         if(Pet->Cargo->IsPickup()){++KeptPickups;return true;}
+        if(Pet->HasMealRun() || Pet->HasPackedMeal()){++KeptMeals;return true;}
         if(!Pet->Construction->GetSite() || !Pet->Cargo->Count())return false;
         ++KeptBuilders;
         return true;
     };
     auto ReportKept=[&](int32 Assigned,int32 NeedsUnload=0)
     {
+        if(KeptMeals)
+        {
+            Feedback=FString::Printf(TEXT("已派%d位 | %d位保留送餐或餐盒\n改派前用F召回，Z取餐"),Assigned,KeptMeals);
+            return;
+        }
         if(KeptPickups)
         {
             Feedback=FString::Printf(TEXT("已派%d位 | 保留单趟备料%d位%s\n改派：L单选，F召回，Z取料"),Assigned,KeptPickups,
@@ -725,7 +741,7 @@ void ACFPlayerCharacter::CommandWork()
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
             if(IsCommandTarget(*It) && !KeepOrder(*It) && (!bDeliverySelection || It->CarriedFood==0) && It->AssignFieldResource(Node))
             { if(bDeliverySelection) {if(Crate)It->Cargo->Assign(Crate,this);else It->Cargo->AssignWorkshop(Workshop,this);} ++Assigned; }
-        if(KeptBuilders || KeptPickups){ReportKept(Assigned);return;}
+        if(KeptBuilders || KeptPickups || KeptMeals){ReportKept(Assigned);return;}
         Feedback=FString::Printf(TEXT("已为%d位伙伴指派野外资源 | %s | F 取消"),Assigned,bDeliverySelection?(Crate?TEXT("运到所选储物箱"):TEXT("运到制作设施库存")):TEXT("直接放入玩家背包"));
         return;
     }
@@ -757,7 +773,7 @@ void ACFPlayerCharacter::CommandWork()
         if(Site->RequiredSpecialty==EWorkSpecialty::Transport && It->Cargo->Count()>0){++NeedsUnload;continue;}
         It->CancelFieldResource(); It->WorkSite = Site; It->SetActivity(ECreatureActivity::Work); ++Count;
     }
-    if(KeptPickups){ReportKept(Count,NeedsUnload);return;}
+    if(KeptPickups || KeptMeals){ReportKept(Count,NeedsUnload);return;}
     if(KeptBuilders && NeedsUnload)
     {
         Feedback=FString::Printf(TEXT("已派%d位 | 携料施工%d位 | 携货%d位\n后两类未改派，L单选后F召回、Z取料"),Count,KeptBuilders,NeedsUnload);
@@ -797,7 +813,7 @@ void ACFPlayerCharacter::CommandRest()
         if (IsCommandTarget(*It) && It->Health > 0)
         {
             // 主动休息复用已有的续工意图；不清原工地、携料、资源目标或设施。
-            const bool HasTask=It->Construction->GetSite() || It->GetFieldResource() ||
+            const bool HasTask=It->HasMealRun() || It->Construction->GetSite() || It->GetFieldResource() ||
                 (IsValid(It->WorkSite) && It->WorkSite->RequiredSpecialty!=EWorkSpecialty::Feeding);
             const bool Working=It->Activity==ECreatureActivity::Work || (It->Activity==ECreatureActivity::Rest && It->bResumeWorkAfterRest);
             if(HasTask && Working)

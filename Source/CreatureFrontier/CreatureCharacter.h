@@ -87,6 +87,16 @@ public:
     UPROPERTY(Replicated, BlueprintReadOnly, Category="Work") bool bResumeWorkAfterRest = false;
     UPROPERTY(BlueprintReadOnly, Category="Care") TWeakObjectPtr<AWorkStation> FeedingSite;
     UPROPERTY(BlueprintReadOnly,Category="Transport") int32 CarriedFood=0;
+    bool BeginMealRun(AWorkStation* Bench,AWorkStation* Trough,ACFPlayerCharacter* Hero);
+    bool HasMealRun() const {return !MealTrough.IsExplicitlyNull();}
+    bool HasPackedMeal() const {return bPackedMeal;}
+    bool UsesMealStation(const AWorkStation* Site) const {return HasMealRun() && (WorkSite==Site || MealTrough.Get()==Site);}
+    void FinishMealRun();
+    void RecoverMeal();
+    FString MealStatus() const;
+    void WriteMealRun(struct FCreatureSaveRecord& Record) const;
+    void RestoreMealRun(const struct FCreatureSaveRecord& Record,const TArray<AWorkStation*>& Stations);
+    static bool ValidateMealRuns(const class UFrontierSaveGame& Save);
     int32 CarriedSeeds=0;
     bool PickUpSeeds(AActor* Source,int32 Amount);
     bool DeliverSeeds(AWorkStation* Farm);
@@ -195,6 +205,10 @@ private:
     void BeginStrikePose(const AActor* Target=nullptr);
     TArray<FTransform> NeutralFeet, NeutralAccents, NeutralEyes, NeutralPupils;
     bool TickHauling(float DeltaSeconds);
+    bool TickMealRun(float DeltaSeconds,ACFPlayerCharacter* Hero);
+    TWeakObjectPtr<AWorkStation> MealTrough;
+    bool bPackedMeal=false;
+    bool bMealBlocked=false;
     TWeakObjectPtr<AWorkStation> CraftReturnPost;
     bool TickSeedSupply();
     TWeakObjectPtr<AActor> SeedSupplyTarget;

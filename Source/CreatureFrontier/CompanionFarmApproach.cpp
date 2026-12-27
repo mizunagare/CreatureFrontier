@@ -75,7 +75,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
                             Peer && Peer->Activity==ECreatureActivity::Work && Peer->Construction->GetSite();
                         if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_PATH_BLOCKER self=%s blocker=%s emptyFarm=%d manualRest=%d builder=%d"),*GetName(),*GetNameSafe(Body),EmptyFarmWait,ManualRest,Builder);
                         // 制作台旁刚完成派工的主人常处于最短路上；仅为静止的本人寻找可安全走通的侧路。
-                        if((Activity==ECreatureActivity::Work || ReturningToBench) && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
+                        if((Activity==ECreatureActivity::Work || ReturningToBench) && (Site->RequiredSpecialty==EWorkSpecialty::Crafting || HasMealRun()) &&
                            Tamer && Body==Tamer->GetPawn() && Body->GetVelocity().Size2D()<10)
                             BlockedStands.Add({Body,Projected.Location,Length});
                         else if(WorkOrRecover && Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (Builder || ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
@@ -87,7 +87,8 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         }
         if(Length<BestLength){BestLength=Length;Best=Projected.Location;Found=true;}
     }
-    if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting)
+    if(HasMealRun())bMealBlocked=!Found;
+    else if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting)
         Site->ReportCraftPath(this,Found || CharacterBlocked);
     if(Found)
     {
@@ -108,6 +109,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         BlockedStands.Sort([](const FBlockedStand& A,const FBlockedStand& B){return A.Length<B.Length;});
         for(const auto& Stand:BlockedStands)if(FindFollowPathDetour(Stand.Goal,Stand.Peer,Detour,600,true))
         {
+            bMealBlocked=false;
             WorkDetourSite=Site;WorkDetourGoal=Detour;WorkDetourExpires=Now+6;
             if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_REST_DETOUR actor=%s blocker=%s goal=%s stand=%s"),*GetName(),*GetNameSafe(Stand.Peer),*Detour.ToString(),*Stand.Goal.ToString());
             if(const auto* Worker=Cast<ACreatureCharacter>(Stand.Peer);Worker && Worker->Construction->GetSite() &&
@@ -119,7 +121,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         }
         // 无安全接近通道时保留原指令，让开后按原更新继续。
         auto* FarmOwner=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;
-        if(CharacterBlocked && FarmOwner && Now>=NextFarmBlockHint)
+        if(!HasMealRun() && CharacterBlocked && FarmOwner && Now>=NextFarmBlockHint)
         {FarmOwner->Feedback=Activity==ECreatureActivity::Rest?TEXT("休息设施通道被角色占用，请让开通路；伙伴保留原指令"):Site->RequiredSpecialty==EWorkSpecialty::Crafting?TEXT("制作台通路被占，请侧移让路；伙伴保留委托"):TEXT("农圃接近通道被角色占用，请让开通路；伙伴保留原工作");NextFarmBlockHint=Now+5;}
         StopNavigation();NextNavigationUpdate=Now+(BlockedStands.Num()>0?1:.4);
     }

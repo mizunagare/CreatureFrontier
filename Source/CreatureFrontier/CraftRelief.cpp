@@ -32,6 +32,14 @@ void ACFPlayerCharacter::CommandCraftRelief()
         return;
     }
     AWorkStation* Bench=TraceFacility();
+    if(IsValid(Bench) && Bench->RequiredSpecialty==EWorkSpecialty::Feeding)
+    {
+        auto* Runner=SelectedCompanion.Get();
+        if(!bSingleCompanionMode || !IsCommandTarget(Runner))
+        {Feedback=TEXT("先按V选制作台，L单选一位空手伙伴，再对食槽按Shift+E");return;}
+        Runner->BeginMealRun(GetDeliveryWorkshop(),Bench,this);
+        return;
+    }
     if (!IsValid(Bench) || Bench->RequiredSpecialty!=EWorkSpecialty::Crafting || !Bench->bPlayerBuilt)
     { Feedback=TEXT("帮工需瞄准6米内的自建制作台，原指令未改变"); return; }
     ACreatureCharacter* Pet=SelectedCompanion.Get();
@@ -62,7 +70,7 @@ bool ACreatureCharacter::BeginCraftRelief(AWorkStation* Bench, ACFPlayerCharacte
     if (!Bench->ReadyCraftRecipe(Hero))
     { Hero->Feedback=TEXT("暂不能帮工：请检查台内原料、产物空间和配方"); return false; }
     for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
-        if (It->WorkSite==Bench && It->Health>0 && IsCraftDuty(It->Activity,It->bResumeWorkAfterRest))
+        if (!It->HasMealRun() && It->WorkSite==Bench && It->Health>0 && IsCraftDuty(It->Activity,It->bResumeWorkAfterRest))
         { Hero->Feedback=TEXT("此台已有工人，未打断原任务"); return false; }
 
     CraftReturnPost=WorkSite.Get();
@@ -129,7 +137,8 @@ bool AWorkStation::ValidateCraftReliefs(const UFrontierSaveGame& Save)
         {
             if (Pet.Id!=Bench.CraftHelperId)
             {
-                if (Pet.WorkSiteId==Bench.Id && Pet.Health>0 && IsCraftDuty(Pet.Activity,Pet.bResumeWorkAfterRest)) return false;
+                // 取餐也以制作台为目标，但不占用加工工位；送餐身份另有完整校验。
+                if (!Pet.MealTroughId.IsValid() && Pet.WorkSiteId==Bench.Id && Pet.Health>0 && IsCraftDuty(Pet.Activity,Pet.bResumeWorkAfterRest)) return false;
                 continue;
             }
             if (Found || Pet.WorkSiteId!=Bench.Id || !Pet.bOwned || Pet.Disposition!=ECreatureDisposition::Tamed ||

@@ -41,6 +41,17 @@ struct FPatioLatch : FPatioPassage
             Site->PaidMaterials+(Fitted?4:0)==27;
     }
 
+    bool BindRoom()
+    {
+        WestIndex=House.IndexOfByPredicate([](const auto& R){return R.Definition->Kind==EHomeModuleKind::Door &&
+            R.Transform.GetLocation().Equals(FVector(-200,-400,-30),.01);});
+        if(WestIndex==INDEX_NONE || !BindNorth())return Finish(false,TEXT("latch-house"));
+        for(TActorIterator<AHomeModule> It(World);It;++It)
+            if(!It->bPreview && !It->bStaged && It->PersistentId==House[WestIndex].Id)West=*It;
+        TroughId=Trough->PersistentId;PostId=Post->PersistentId;
+        return true;
+    }
+
     bool StartLatch()
     {
         const auto* Args=FCommandLine::Get();
@@ -52,12 +63,7 @@ struct FPatioLatch : FPatioPassage
         if(FParse::Param(Args,TEXT("CFLatchTake")))Stage=EStage::Take;
         Moved=Stage!=EStage::Wood && Stage!=EStage::Move;
         Fitted=Moved && Stage!=EStage::Fit;
-        WestIndex=House.IndexOfByPredicate([](const auto& R){return R.Definition->Kind==EHomeModuleKind::Door &&
-            R.Transform.GetLocation().Equals(FVector(-200,-400,-30),.01);});
-        if(WestIndex==INDEX_NONE || !BindNorth())return Finish(false,TEXT("latch-house"));
-        for(TActorIterator<AHomeModule> It(World);It;++It)
-            if(!It->bPreview && !It->bStaged && It->PersistentId==House[WestIndex].Id)West=*It;
-        TroughId=Trough->PersistentId;PostId=Post->PersistentId;
+        if(!BindRoom())return false;
         const bool First=Stage==EStage::Wood;
         const bool Done=Stage==EStage::Take;
         if(!Ledger() || Hero->HasDeliverySelection() || West->DoorState!=(First?2:1) ||
@@ -228,7 +234,7 @@ struct FPatioLatch : FPatioPassage
             LastP.Y< -225 && LastP.Y> -600 && FMath::Abs(LastP.X)<200 && West->DoorState==1 && Site->DoorState==1;
     }
 
-    bool Sealed()const
+    bool SealedRoute()const
     {
         if(UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World) || !DoorShape(false))return false;
         for(auto* Actor:{static_cast<ACharacter*>(Hero),static_cast<ACharacter*>(Pet.Get())})
@@ -236,8 +242,9 @@ struct FPatioLatch : FPatioPassage
             auto* NavPath=UNavigationSystemV1::FindPathToLocationSynchronously(World,FVector(-20,-455,-30),FVector(0,-125,-30),Actor);
             if(NavPath && NavPath->IsValid() && !NavPath->IsPartial())return false;
         }
-        return Craft->CraftStatus().Contains(TEXT("伙伴暂时到不了"));
+        return true;
     }
+    bool Sealed()const{return SealedRoute() && Craft->CraftStatus().Contains(TEXT("伙伴暂时到不了"));}
 
     bool FitLeaf()
     {

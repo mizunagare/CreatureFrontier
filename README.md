@@ -1,6 +1,8 @@
 # 幻兽边境
 
-最新试玩：**给原屋装上木门，开门让伙伴出屋做饭**。打开 `F:\CreatureFrontierBuilds\WorkshopNorthDoor\PatioDemo`，双击「24 伙伴等在屋里，开北门」。进地图后按 **F9 → 回车 → Esc**，不要先按 F5。看制作台保留的订单，站在门旁瞄准北门按 **E**，让开通路。想自己搬台、装门可从 22 开始，想直接收货选 26。26 份存档各自独立。[按键、材料与验收范围](Docs/WORKSHOP_DOOR.md)。
+最新试玩：**把做好的饭送回家**。双击 `F:\CreatureFrontierBuilds\WorkshopMealRun\PatioDemo` 中的「27 伙伴在门外送餐，开北门」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。对北门按 **E**，让开门口。想亲手派送选 26（L 单选、V 选台、对食槽 Shift+E），想改主意收回食物选 29。共 29 个独立入口。[送餐和取回步骤](Docs/WORKSHOP_MEAL.md)。
+
+上一版：**给原屋装上木门，开门让伙伴出屋做饭**。打开 `F:\CreatureFrontierBuilds\WorkshopNorthDoor\PatioDemo`，双击「24 伙伴等在屋里，开北门」。进地图后按 **F9 → 回车 → Esc**，不要先按 F5。看制作台保留的订单，站在门旁瞄准北门按 **E**，让开通路。想自己搬台、装门可从 22 开始，想直接收货选 26。26 份存档各自独立。[按键、材料与验收范围](Docs/WORKSHOP_DOOR.md)。
 
 上一版：**让伙伴把旧屋北墙改成入口，再用退下的材料做顿饭**。打开 `F:\CreatureFrontierBuilds\WorkshopNorthSupper\PatioDemo`，双击「18 北墙已交四份，出门采料」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。到制作台西北的再生灌木旁长按 **M** 采 4 份，回台按 **C → E**，选「材料」，按 **右方向键** 整组存入，按 **E** 退出。让开工地，伙伴会续工。想自己选料源和派工，选 17；想直接看完工，选 19；想跟伙伴穿门进屋，选 20。01～21 都是独立存档。[操作、退料和验收范围](Docs/WORKSHOP_PASSAGE.md)。
 

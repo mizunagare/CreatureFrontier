@@ -75,7 +75,9 @@ bool ACFPlayerCharacter::WithdrawCompanionCargo(ACreatureCharacter* Pet)
     if(Pet->Cargo->Count()>0) return Pet->Cargo->Recover(this);
     const int32 Amount=FMath::Min(Pet->CarriedFood,999-Inventory->Count(EFrontierItem::Food));
     if(Amount<=0 || !Inventory->AddItem(EFrontierItem::Food,Amount)) return false;
-    Pet->CarriedFood-=Amount; Feedback=FString::Printf(TEXT("已从伙伴处取回%d份食物"),Amount); return true;
+    Pet->CarriedFood-=Amount;
+    Pet->RecoverMeal();
+    Feedback=FString::Printf(TEXT("已从伙伴处取回%d份食物"),Amount); return true;
 }
 void ACFPlayerCharacter::WithdrawAimedCargo()
 { if(!WithdrawCompanionCargo(TraceCreature())) Feedback=TEXT("请瞄准6米内有携带物的自有伙伴，并确保背包有空间"); }
