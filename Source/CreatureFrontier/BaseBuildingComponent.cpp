@@ -1,4 +1,5 @@
 #include "BaseBuildingComponent.h"
+#include "TransportReach.h"
 #include "FrontierChinese.h"
 #include "CraftingCatalog.h"
 #include "FarmCropComponent.h"
@@ -129,6 +130,17 @@ bool UBaseBuildingComponent::ValidatePlacement(const FTransform& Transform, FStr
     {Reason=TEXT("搬迁目标已失效");return false;}
     if (!IsBuildTransformValid(Transform)) { Reason = TEXT("请使用初始基地12米内的平地"); return false; }
     if (FVector::Dist(Hero->GetActorLocation(),Transform.GetLocation()) > 800) { Reason = TEXT("距离过远（限8米）"); return false; }
+    if (bRelocating && (Selected==EWorkSpecialty::Transport || Selected==EWorkSpecialty::Crafting))
+    {
+        for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+        {
+            auto* Post=It->GetCraftReturnPost();
+            if (!Post || !IsValid(It->WorkSite)) continue;
+            const auto* Other=Moving==Post?It->WorkSite.Get():Moving==It->WorkSite?Post:nullptr;
+            if (Other && FVector::Dist(Other->GetActorLocation(),Transform.GetLocation())>TransportReach::Radius)
+            { Reason=TEXT("帮工期间制作台与原运输站不能超过10米\n请移近，或先召回帮工伙伴"); return false; }
+        }
+    }
     if(bRelocating && !Moving->CraftRecipeId.IsNone())
     {
         const auto* Catalog=UCraftingCatalog::Load();
@@ -238,10 +250,19 @@ bool UBaseBuildingComponent::DismantleStation(AWorkStation* Station)
     if(Station->Crop->IsOccupied()) {Hero->Feedback=TEXT("拆除前请收获作物并按F3取出预留种子");return false;}
     if (!Hero->Inventory->AddItem(EFrontierItem::Material,Refund)) { Hero->Feedback = TEXT("请为拆除返还物腾出背包空间"); return false; }
     if(bRelocating && RelocatingStation.Get()==Station)Cancel();
+    bool LostPost=false, Returned=false;
     for (TActorIterator<ACreatureCharacter> It(GetWorld()); It; ++It)
-        if (It->WorkSite == Station) { It->WorkSite = nullptr; It->SetActivity(ECreatureActivity::Follow); }
+    {
+        if (It->GetCraftReturnPost()==Station) { It->CancelCraftRelief(); LostPost=true; }
+        if (It->WorkSite!=Station) continue;
+        if (It->ResumeTransportAfterCraft()) { Returned=true; continue; }
+        It->WorkSite=nullptr;
+        It->SetActivity(ECreatureActivity::Follow);
+    }
     Station->Destroy();
     Hero->Feedback = FString::Printf(TEXT("已拆除，返还%d份材料；原工人改为跟随"),Refund);
+    if (LostPost) Hero->Feedback+=TEXT("\n原运输站已拆，帮工伙伴完工后留在台边");
+    if (Returned) Hero->Feedback=FString::Printf(TEXT("已拆除，返还%d份材料，帮工伙伴返回原站"),Refund);
     return true;
 }
 

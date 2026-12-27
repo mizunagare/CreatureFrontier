@@ -112,6 +112,7 @@ public:
     void CommandFollow();
     void ToggleCompanionCombatStance();
     void CommandWork();
+    void CommandCraftRelief();
     void CommandRest();
     void HealCompanion();
     void CommandFocus();

@@ -141,7 +141,11 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
                 Rows.Add({FString::Printf(TEXT("台内种子 %d | 派伙伴到运输站送种"),Site->CraftInventory->Count(EFrontierItem::Seeds)),Green,1});
             Rows.Add({Site->CraftStatus(),Green,3});
             Rows.Add({TransportReach::Describe(GetWorld(),Site->GetActorLocation()),Yellow,2});
-            Rows.Add({TEXT("V 选择采集收货点，再瞄资源按E派工\n收货存入此设施；施工仍需选材料箱"),Yellow,2});
+            if (Site->GetCraftHelper())
+                Rows.Add({TEXT("帮工中 | 完工或撤单后回原运输站\nF 召回帮工伙伴并取消返岗"),Green,2});
+            else if (Site->bCraftUsesLocalStock)
+                Rows.Add({TEXT("L 单选空闲运输伙伴，Shift+E 帮工\n做完这单回原站 | V 选采集收货点"),Yellow,2});
+            else Rows.Add({TEXT("V 选择采集收货点，再瞄资源按E派工\n收货存入此设施；施工仍需选材料箱"),Yellow,2});
         }
         Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});
     }

@@ -12,8 +12,9 @@ bool AWorkStation::ValidateCraft(const FFacilitySaveRecord& Record)
 {
     if(Record.CraftStockRevision>1 || !UInventoryComponent::Validate(Record.CraftStock) ||
         ((Record.CraftStockRevision==0 || Record.Specialty!=EWorkSpecialty::Crafting) && Record.CraftStock.Num()!=0))return false;
-    if(Record.CraftRevision<0 || Record.CraftRevision>2 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
-    if(Record.bCraftUsesLocalStock!=(Record.CraftRevision==2) || (Record.bCraftUsesLocalStock && (Record.CraftStockRevision!=1 || Record.CraftRecipe.IsNone())))return false;
+    if(Record.CraftRevision<0 || Record.CraftRevision>3 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
+    if((Record.CraftRevision==3)!=Record.CraftHelperId.IsValid() || (Record.CraftRevision==3)!=Record.CraftReturnPostId.IsValid())return false;
+    if(Record.bCraftUsesLocalStock!=(Record.CraftRevision>=2) || (Record.bCraftUsesLocalStock && (Record.CraftStockRevision!=1 || Record.CraftRecipe.IsNone())))return false;
     if(Record.CraftRecipe.IsNone())return Record.CraftWork==0;
     if(Record.CraftRevision<1 || Record.Specialty!=EWorkSpecialty::Crafting)return false;
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(Record.CraftRecipe):nullptr;
@@ -35,8 +36,16 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
     if(!CraftRecipeId.IsNone())
     {
         CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();
-        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(It->WorkSite==this && It->Tamer==Hero->GetController() && (It->Activity==ECreatureActivity::Work || It->bResumeWorkAfterRest)){It->bResumeWorkAfterRest=false;It->SetActivity(ECreatureActivity::Rest);}
-        Hero->Feedback=TEXT("已取消加工委托，未消耗原料；设施物资保留");return true;
+        bool Returned=false;
+        for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+        {
+            if (It->WorkSite!=this || It->Tamer!=Hero->GetController() || (It->Activity!=ECreatureActivity::Work && !It->bResumeWorkAfterRest)) continue;
+            if (It->ResumeTransportAfterCraft()) { Returned=true; continue; }
+            It->bResumeWorkAfterRest=false;
+            It->SetActivity(ECreatureActivity::Rest);
+        }
+        Hero->Feedback=Returned?TEXT("已撤单，原料保留，帮工伙伴返回原运输站"):TEXT("已取消加工委托，未消耗原料；设施物资保留");
+        return true;
     }
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(Id):nullptr;
     if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item){Hero->Feedback=TEXT("伙伴仅能加工物品，研究和装备请自行制作");return false;}
@@ -64,23 +73,34 @@ FString AWorkStation::CraftStatus() const
     return Title+TEXT("\n原料已齐，成品留在设施");
 }
 
+const FFrontierRecipe* AWorkStation::ReadyCraftRecipe(ACFPlayerCharacter* Hero) const
+{
+    if (!IsValid(Hero) || !IsValid(Hero->Research) || CraftRecipeId.IsNone()) return nullptr;
+    const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
+    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || !Recipe->CanCraftAt(GetActorLocation()))return nullptr;
+    auto* Stock=bCraftUsesLocalStock?CraftInventory.Get():Hero->Inventory.Get();
+    if(!IsValid(Stock) || !UInventoryComponent::Validate(Stock->GetStacks()))return nullptr;
+    for(const auto& Cost:Recipe->Inputs)if(Stock->Count(Cost.Key)<Cost.Value)return nullptr;
+    if(Recipe->OutputAmount>UInventoryComponent::StackLimit-(Stock->Count(Recipe->Output)-Recipe->Inputs.FindRef(Recipe->Output)))return nullptr;
+    return Recipe;
+}
+
 bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,float Amount)
 {
     if(!HasAuthority() || IsActorBeingDestroyed() || !bPlayerBuilt || RequiredSpecialty!=EWorkSpecialty::Crafting || CraftRecipeId.IsNone() || !IsValid(Pet) || !IsValid(Hero) || Pet->GetWorld()!=GetWorld() || Hero->GetWorld()!=GetWorld() || Hero->Health<=0 || Pet->Health<=0 || Pet->Disposition!=ECreatureDisposition::Tamed || Pet->Tamer!=Hero->GetController() || Pet->Activity!=ECreatureActivity::Work || Pet->WorkSite!=this || !FMath::IsFinite(Amount) || Amount<=0 || Pet->GetDistanceTo(this)>220 || UGameplayStatics::IsGamePaused(this))return false;
     FHitResult Hit;FCollisionQueryParams Params(SCENE_QUERY_STAT(CraftWorkerSight),false,Pet);
     if(GetWorld()->LineTraceSingleByChannel(Hit,Pet->GetActorLocation(),GetActorLocation()+FVector(0,0,30),ECC_Visibility,Params) && Hit.GetActor()!=this)return false;
     auto* Other=CraftWorker.Get();if(IsValid(Other) && Other!=Pet && Other->Health>0 && Other->Activity==ECreatureActivity::Work && Other->WorkSite==this)return false;
-    const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
-    if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item || !Hero->Research->Has(Recipe->RequiredResearch) || !Recipe->CanCraftAt(GetActorLocation()))return false;
+    const auto* Recipe=ReadyCraftRecipe(Hero);
+    if(!Recipe)return false;
     auto* Stock=bCraftUsesLocalStock?CraftInventory.Get():Hero->Inventory.Get();
-    if(!IsValid(Stock) || !UInventoryComponent::Validate(Stock->GetStacks()))return false;
-    for(const auto& Cost:Recipe->Inputs)if(Stock->Count(Cost.Key)<Cost.Value)return false;
-    if(Recipe->OutputAmount>UInventoryComponent::StackLimit-(Stock->Count(Recipe->Output)-Recipe->Inputs.FindRef(Recipe->Output)))return false;
     CraftWorker=Pet;CraftWork=FMath::Min(RequiredCraftWork,CraftWork+Amount);
     if(CraftWork>=RequiredCraftWork && Stock->Transact(Recipe->Inputs,{{Recipe->Output,Recipe->OutputAmount}}))
     {
         Hero->Feedback=TEXT("伙伴加工完成：")+Recipe->DisplayName.ToString()+(bCraftUsesLocalStock?TEXT("，产物已存入制作设施"):TEXT("，产物已放入背包"));
-        Hero->RecordCompanionProduction(Pet,Recipe->Output);Pet->AddExperience(1);CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();Pet->bResumeWorkAfterRest=false;Pet->SetActivity(ECreatureActivity::Rest);
+        Hero->RecordCompanionProduction(Pet,Recipe->Output);Pet->AddExperience(1);CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();
+        if(Pet->ResumeTransportAfterCraft())Hero->Feedback+=TEXT("\n帮工结束，已恢复原运输任务");
+        else { Pet->bResumeWorkAfterRest=false;Pet->SetActivity(ECreatureActivity::Rest); }
     }
     return true;
 }

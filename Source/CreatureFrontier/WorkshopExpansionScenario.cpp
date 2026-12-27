@@ -532,6 +532,11 @@ struct FWorkshopExpansion : FJourneyMovementQA
             Fence->FloorId!=GroundId || !HouseMatches(HomeLayout::Collect(World),0))return Finish(false,TEXT("patio-house"));
         OldBench=Craft->GetActorTransform();Bag=Hero->Inventory->GetStacks();Workshop=Craft->CraftInventory->GetStacks();
         InitialFood=Hero->Inventory->Count(EFrontierItem::Food);
+        if (FParse::Param(FCommandLine::Get(),TEXT("CFRenovationTrace")))
+            for (TActorIterator<AResourceNode> It(World);It;++It)
+                if (It->Definition && It->Definition->OutputItem==EFrontierItem::Fiber)
+                    UE_LOG(LogTemp,Display,TEXT("CF_PATIO_FIBER id=%s at=%s remaining=%d regrow=%.2f"),
+                        *It->PersistentId.ToString(),*It->GetActorLocation().ToString(),It->Remaining,It->RegrowRemaining);
         UE_LOG(LogTemp,Display,TEXT("CF_PATIO_SOURCE bench=%s id=%s pose=%s yaw=%.1f bag=%s stock=%s farm=%s brush=%d/%.1f stone=%d/%.1f xp=%d/%d"),
             *GetNameSafe(Craft.Get()),*CraftId.ToString(),*OldBench.GetLocation().ToString(),OldBench.Rotator().Yaw,*UCraftingCatalog::FormatItems(Bag),
             *UCraftingCatalog::FormatItems(Workshop),*Farm->GetActorLocation().ToString(),Brush->Remaining,Brush->RegrowRemaining,Stone->Remaining,Stone->RegrowRemaining,Pet->Experience,Farmer->Experience);
@@ -1020,16 +1025,18 @@ struct FWorkshopExpansion : FJourneyMovementQA
 };
 
 #include "PatioProductionScenario.inl"
+#include "PatioAssistScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioProduction>();
+    auto S=MakeShared<FPatioAssist>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
     S->PatioLife=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLife"));
     S->Production=S->PatioLife && FParse::Param(FCommandLine::Get(),TEXT("CFPatioProduce"));
+    S->Assist=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioAssist"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
     if(S->Preview)
@@ -1038,6 +1045,13 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         if(!IFileManager::Get().MakeDirectory(*S->Root,true)){S->Finish(false,TEXT("preview-directory"));return;}
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
-    if(!S->Start() || (S->Production && !S->Init()))return;
+    if (!S->Start()) return;
+    if (S->Assist)
+    {
+        if (!S->InitAssist()) return;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickAssist();}));
+        return;
+    }
+    if (S->Production && !S->Init()) return;
     FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->Production?S->TickProduction():S->PatioLife?S->PatioTick():S->Courtyard?S->YardTick():S->Tick();}));
 }

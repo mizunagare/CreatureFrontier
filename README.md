@@ -1,5 +1,7 @@
 # 幻兽边境
 
+当前试玩：**运输伙伴帮一单，再回原站送种**。在 `F:\CreatureFrontierBuilds\WorkshopRelief\PatioDemo` 双击「06 临时帮工中，观察自动返岗」，进入地图按 F9 → 回车 → Esc，再看橙色伙伴完成制种、给原农工送种。先读档再按 F5，避免覆盖这份演示副本。想自己派工从 05 开始：L 单选空闲运输伙伴，备齐自建制作台的委托材料，瞄准台面按 Shift+E。普通 E 仍为常规派工。详见[七段入口、操作与验收边界](Docs/CRAFT_RELIEF.md)。同级 `Windows\CreatureFrontier.exe` 可开普通新游戏。
+
 ## 伙伴建造侧院（2026-12-26）
 
 本机入口：`F:\CreatureFrontierBuilds\CourtyardHome\Windows\CreatureFrontier.exe`。想直接看伙伴运料，在旁边的 `CourtyardDemo` 里打开 **02 伙伴运料中，接着施工**，进地图按 **F9 → 回车 → Esc**。读档前别按 F5。01 从原箱 12 份建材开始，03 可以直接看完工后的侧院。三个试玩入口使用独立存档。

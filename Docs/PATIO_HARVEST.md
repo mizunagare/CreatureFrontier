@@ -1,5 +1,7 @@
 # 侧院开工，收粮回家
 
+续篇：[运输伙伴帮一单，再回原站送种](CRAFT_RELIEF.md) 在同一新版 Windows 包内接续 01–05，另有 06 观察返岗、07 原农工播种。下文的五段、普通改派和程序指纹仍仅说明原版。
+
 本地试玩：打开 `F:\CreatureFrontierBuilds\PatioHarvest\PatioDemo`，双击任一编号入口。进入地图后按 **F9 → 回车 → Esc**，读入该段并继续。不要先按 F5。五个快捷方式各有独立用户目录，不加测试参数；F5 只写所选演示副本。普通游戏从同级 `Windows\CreatureFrontier.exe` 进入。
 
 ## 想先看伙伴合作

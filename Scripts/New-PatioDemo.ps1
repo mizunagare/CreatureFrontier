@@ -1,8 +1,9 @@
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
-    [Parameter(Mandatory)][ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs
+    [Parameter(Mandatory)][ValidateCount(5,7)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs
 )
 $ErrorActionPreference='Stop'
+if($Runs.Count -notin @(5,7)){throw '请提供普通五段，或附带一次帮工及返岗的完整七段记录'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
 $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
@@ -19,22 +20,30 @@ $chapters=@(
     @{Folder='PatioHarvest';Title='04 收获入仓，进屋取粮'},
     @{Folder='PatioDinner';Title='05 粮食在背包，继续自由生活'}
 )
-# 核对同一构建、五段正常来源及输出相接；受阻诊断档不能做成试玩入口。
+if($Runs.Count -eq 7){
+    $chapters+=@(
+        @{Folder='PatioHelping';Title='06 临时帮工中，观察自动返岗'},
+        @{Folder='PatioHelpDone';Title='07 原农工播种，继续照料新一茬'}
+    )
+}
+# 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。
 $previous=$null
 for($i=0;$i -lt $chapters.Count;++$i){
     $dir=Join-Path $qa $Runs[$i]
     $rows=@(Import-Csv -LiteralPath (Join-Path $dir 'Results.csv'))
     $result=$rows[0]
+    $assistMode=if($i -eq 5){'Start'}elseif($i -eq 6){'Resume'}else{''}
     if($rows.Count -ne 1 -or $result.Pass -ne 'True' -or $result.BuildSHA256 -ne $buildHash -or !$result.BuildRoot -or
        (Resolve-Path -LiteralPath $result.BuildRoot).ProviderPath -ne $BuildRoot -or
        $result.QuickLoad -ne 'True' -or $result.Patio -ne 'True' -or $result.PatioRange -ne 'False' -or
        $result.PatioBlocked -ne 'False' -or $result.Entrance -ne 'False' -or $result.Resume -ne 'False' -or
-       $result.PatioProduce -ne ($i -gt 0).ToString() -or $result.PatioWorking -ne ($i -eq 2).ToString() -or
+       [string]$result.PatioAssist -ne $assistMode -or
+       $result.PatioProduce -ne ($i -gt 0 -and $i -lt 5).ToString() -or $result.PatioWorking -ne ($i -eq 2).ToString() -or
        $result.PatioSeeds -ne ($i -eq 3).ToString() -or $result.PatioHarvest -ne ($i -eq 4).ToString()){
         throw ('构建或阶段不符：'+$Runs[$i])
     }
     if((Get-FrontierBuildFingerprint $result.Source) -ne $result.SourceSHA256 -or
-       ($previous -and ($result.Source -ne $previous.File -or $result.SourceSHA256 -ne $previous.Hash))){
+       ($previous -and ((Resolve-Path -LiteralPath $result.Source).ProviderPath -ne (Resolve-Path -LiteralPath $previous.File).ProviderPath -or $result.SourceSHA256 -ne $previous.Hash))){
         throw '使用的不是上一阶段的原始输出'
     }
     $chapter=$chapters[$i]

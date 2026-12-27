@@ -9,6 +9,7 @@ param(
     [switch]$PatioBlocked,
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
+    [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -23,7 +24,9 @@ if($PatioHarvest){$PatioProduce=$true}
 if($PatioBlocked -and ($PatioWorking -or $PatioSeeds)){throw '仅可读取一份原始受阻现场'}
 if($PatioBlocked -or $PatioWorking -or $PatioSeeds){$PatioProduce=$true}
 if(($PatioRange -and $PatioProduce) -or ($PatioWorking -and $PatioSeeds)){throw '请只选择侧院生产中的一个起点'}
-if($PatioRange -or $PatioProduce){$Patio=$true}
+if($PatioAssist -and ($PatioRange -or $PatioProduce)){throw '单次帮工只接受一个独立起点'}
+if($PatioAssist -eq 'Rules' -and $Preview){throw '故障档核验不与画面验收混用'}
+if($PatioRange -or $PatioProduce -or $PatioAssist){$Patio=$true}
 if($Patio){
     if($Resume -or $Entrance -or $MealReturn){throw '侧院设施搬迁需要原版侧院完工档'}
     $Courtyard=$true
@@ -63,7 +66,16 @@ if($PatioWorking){$scope='接续加工档独立完成制种，派原伙伴到运
 if($PatioSeeds){$scope='携种独立恢复，送种、原农工照料及收粮进入食槽'}
 if($PatioBlocked){$scope='原玩家和制作台间受阻档：保持玩家静止，核对安全绕行与继续加工'}
 if($PatioHarvest){$scope='原食槽收获档独立重启，走进家门取一份食物并保存读回'}
-$record=[ordered]@{PatioHarvest=[bool]$PatioHarvest;PatioBlocked=[bool]$PatioBlocked;PatioProduce=[bool]$PatioProduce;PatioWorking=[bool]$PatioWorking;PatioSeeds=[bool]$PatioSeeds;PatioRange=[bool]$PatioRange;Patio=[bool]$Patio;Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
+if($PatioAssist){
+    $scope=switch($PatioAssist){
+        'Start' {'原收粮档，实采纤维、备料、单选运输伙伴帮工后保存'}
+        'Bank' {'河岸视线受挡原档，等生物离开、只按一次采集并交接帮工'}
+        'Resume' {'帮工中段独立恢复，完工返岗、运种和农圃播种'}
+        'Rules' {'异常帮工档拒读、拒写，范围、排他、撤单、改派及缺料返岗'}
+        'Rest' {'休息中独立恢复，续工、返岗、运种和农圃播种'}
+    }
+}
+$record=[ordered]@{PatioAssist=$PatioAssist;PatioHarvest=[bool]$PatioHarvest;PatioBlocked=[bool]$PatioBlocked;PatioProduce=[bool]$PatioProduce;PatioWorking=[bool]$PatioWorking;PatioSeeds=[bool]$PatioSeeds;PatioRange=[bool]$PatioRange;Patio=[bool]$Patio;Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
 try {
     [pscustomobject]$record | Export-Csv (Join-Path $run 'Run.csv') -NoTypeInformation
     $sourceSlot=if($QuickLoad){'FrontierSlot.sav'}else{'SeedSupplyInput.sav'}
@@ -76,7 +88,14 @@ try {
     if($Trace){$argsList+=@('-CFRenovationTrace','-CFFarmApproachTrace','-CFFeedingApproachTrace')}
     if($QuickLoad){$argsList+='-CFWorkshopQuickLoad'}
     if($Courtyard){$argsList+='-CFWorkshopCourtyard'}
-    if($PatioProduce){$argsList+='-CFPatioProduce'}
+    if($PatioProduce -or $PatioAssist){$argsList+='-CFPatioProduce'}
+    if($PatioAssist){
+        $argsList+='-CFPatioAssist'
+        if($PatioAssist -notin @('Start','Bank')){$argsList+='-CFPatioAssistResume'}
+        if($PatioAssist -eq 'Bank'){$argsList+='-CFPatioAssistBank'}
+        if($PatioAssist -eq 'Rules'){$argsList+='-CFPatioAssistRules'}
+        if($PatioAssist -eq 'Rest'){$argsList+='-CFPatioAssistRest'}
+    }
     if($PatioHarvest){$argsList+='-CFPatioHarvest'}
     if($PatioBlocked){$argsList+='-CFPatioBlocked'}
     if($PatioWorking){$argsList+='-CFPatioWorking'}
@@ -105,7 +124,34 @@ try {
         if(!$loader.Success -or [IO.Path]::GetFullPath($loader.Groups[1].Value.Trim()).TrimEnd('\') -ne $saved){throw '未在独立用户目录完成暂停、确认和继续'}
     }
     $done=if($Courtyard){'WorkshopExpansionDone'}else{'WorkshopExpansionSupplied'}
-    $markers=if($PatioHarvest){
+    $markers=if($PatioAssist -in @('Start','Bank')){
+        $done='PatioHelping'
+        if($PatioAssist -eq 'Bank'){'CF_ASSIST_SIGHT PASS blocked=1'}
+        'CF_ASSIST_SIGHT PASS'
+        'CF_ASSIST_SOURCE PASS resume=0 rest=0 rules=0'
+        'CF_ASSIST_REED PASS gathered=1'
+        'CF_ASSIST_SELECT PASS idle=1'
+        'CF_ASSIST_SHORT PASS unchanged=1'
+        'CF_ASSIST_ORDER PASS shift=1 single=1 food=1 fiber=1'
+        'CF_ASSIST_WORK PASS xp=27'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-helping'
+    }elseif($PatioAssist -eq 'Rules'){
+        $done='PatioHelpRest'
+        'CF_ASSIST_SOURCE PASS resume=1 rest=0 rules=1'
+        'CF_ASSIST_REJECT PASS bad=14 unchanged=1 protected=1'
+        'CF_ASSIST_CANCEL PASS rest=1 returned=1 exclusive=1 range=1'
+        'CF_ASSIST_OVERRIDE PASS recall=1 ordinary=1 resource=1'
+        'CF_ASSIST_RELEASE PASS withdrawn=1 returned=1 order=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-help-rules'
+    }elseif($PatioAssist){
+        $done='PatioHelpDone'
+        if($PatioAssist -eq 'Rest'){'CF_ASSIST_SOURCE PASS resume=1 rest=1 rules=0'}else{'CF_ASSIST_SOURCE PASS resume=1 rest=0 rules=0'}
+        'CF_ASSIST_RETURN PASS xp=28 seeds=3'
+        'manual=0'
+        'CF_ASSIST_CARRY PASS seeds=3 stock=0'
+        'CF_ASSIST_GROW PASS reserved=2 planted=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-help-done'
+    }elseif($PatioHarvest){
         $done='PatioDinner'
         'CF_PATIO_COLD_HARVEST PASS'
         'CF_PATIO_DINNER PASS player=1'
@@ -188,7 +234,10 @@ try {
         if(!$shots.Success){throw '缺少本轮扩建截图目录'}
         $folder=Join-Path $saved ('ExpansionPreview/'+$shots.Groups[1].Value)
         $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
-        if($PatioRange){$scenes=@('Range')}
+        if($PatioAssist -in @('Start','Bank')){$scenes=@('Reed','HelpReady','HelpOrder','Helping')}
+        elseif($PatioAssist -eq 'Rest'){$scenes=@('HelpRest','HelpComplete','HelpCarry')}
+        elseif($PatioAssist -eq 'Resume'){$scenes=@('HelpComplete','HelpCarry')}
+        elseif($PatioRange){$scenes=@('Range')}
         elseif($PatioHarvest){$scenes=@('Pantry','Dinner')}
         elseif($PatioSeeds){$scenes=@('Growing')}
         elseif($PatioWorking){$scenes=@('Produced','Sending')}
@@ -210,7 +259,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)

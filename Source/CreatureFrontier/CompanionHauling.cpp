@@ -8,6 +8,13 @@
 #include "GameFramework/Controller.h"
 #include "CompanionApproach.h"
 
+bool ACreatureCharacter::IsWaitingAtTransport() const
+{
+    return Activity==ECreatureActivity::Work && IsValid(WorkSite) && WorkSite->RequiredSpecialty==EWorkSpecialty::Transport &&
+        !CarriedFood && !CarriedSeeds && !HaulTarget.IsValid() && !SeedSupplyTarget.IsValid() &&
+        GetVelocity().SizeSquared2D()<9 && FVector::Dist2D(GetActorLocation(),WorkSite->GetActorLocation()+FVector(-180,0,0))<=70;
+}
+
 bool ACreatureCharacter::TickHauling(float DeltaSeconds)
 {
     // 旧式食物搬运不得悄然覆盖或混合已保留的资源货物。
@@ -19,9 +26,7 @@ bool ACreatureCharacter::TickHauling(float DeltaSeconds)
     };
     WorkProgress=0;
     // 空手到岗等待不空耗体力；赶路、已有目标和携货仍按原规则消耗，不免费恢复。
-    const bool WaitingEmpty=CarriedFood==0 && CarriedSeeds==0 && !HaulTarget.IsValid() && !SeedSupplyTarget.IsValid() &&
-        GetVelocity().SizeSquared2D()<9 && FVector::Dist2D(GetActorLocation(),WorkSite->GetActorLocation()+FVector(-180,0,0))<=70;
-    if(!WaitingEmpty)Stamina=FMath::Max(0.f,Stamina-DeltaSeconds*1.5f);
+    if(!IsWaitingAtTransport())Stamina=FMath::Max(0.f,Stamina-DeltaSeconds*1.5f);
     if(Stamina<=0) { bResumeWorkAfterRest=true; HaulTarget.Reset(); SetActivity(ECreatureActivity::Rest); StopNavigation(); return true; }
     if(HaulPost.Get()!=WorkSite.Get()) { HaulPost=WorkSite.Get(); HaulTarget.Reset(); SeedSupplyTarget.Reset(); FailedFoodTargets.Empty(); HaulRetry=0; }
     HaulRetry=FMath::Max(0.f,HaulRetry-DeltaSeconds);

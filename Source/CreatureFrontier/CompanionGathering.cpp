@@ -29,6 +29,7 @@ bool ACreatureCharacter::AssignFieldResource(AResourceNode* Node)
 {
     if(!HasAuthority() || Health<=0 || CarriedSeeds>0 || Disposition!=ECreatureDisposition::Tamed || !IsValid(Node) ||
         Node->GetWorld()!=GetWorld() || !Node->Definition || !Node->Definition->IsValidDefinition()) return false;
+    CancelCraftRelief();
     Construction->Cancel();Cargo->CancelOrder();
     ResetGathering(); StopNavigation(); ClearCombatOrders();
     WorkSite=nullptr; FieldResource=Node; bResumeWorkAfterRest=false;
@@ -36,6 +37,7 @@ bool ACreatureCharacter::AssignFieldResource(AResourceNode* Node)
 }
 void ACreatureCharacter::CancelFieldResource()
 {
+    CancelCraftRelief();
     Construction->Cancel();
     FieldResource.Reset(); ResetGathering(); Cargo->CancelOrder();
 }

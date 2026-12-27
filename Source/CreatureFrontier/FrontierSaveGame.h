@@ -108,6 +108,9 @@ struct FFacilitySaveRecord
     UPROPERTY() float GrowthWork=0;
     // 独立记录修订：旧设施默认没有加工委托，不补发任何材料或产物。
     UPROPERTY() int32 CraftRevision=0;
+    // 修订 3：只在本单有帮工时写入成对编号。旧程序会拒绝未知修订，不会悄悄丢失返岗约定。
+    UPROPERTY() FGuid CraftHelperId;
+    UPROPERTY() FGuid CraftReturnPostId;
     UPROPERTY() FName CraftRecipe;
     UPROPERTY() float CraftWork=0;
     // 设施物资独立修订；旧档默认空库存，不从玩家背包复制或补发。

@@ -216,6 +216,12 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
             Record.CraftRevision=It->bCraftUsesLocalStock?2:1;Record.CraftRecipe=It->CraftRecipeId;Record.CraftWork=It->CraftWork;
             Record.bCraftUsesLocalStock=It->bCraftUsesLocalStock;
             Record.CraftStockRevision=1;Record.CraftStock=It->CraftInventory->GetStacks();
+            if (auto* Helper=It->GetCraftHelper())
+            {
+                Record.CraftRevision=3;
+                Record.CraftHelperId=Helper->PersistentId;
+                Record.CraftReturnPostId=Helper->GetCraftReturnPost()->PersistentId;
+            }
             // 不能让无效加工状态覆盖玩家上一次可用存档。
             if(!AWorkStation::ValidateCraft(Record))
             {
@@ -224,6 +230,8 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
             }
             Save->Facilities.Add(Record);
         }
+    if (!AWorkStation::ValidateCraftReliefs(*Save))
+    { Feedback=TEXT("保存失败：帮工或返岗记录异常，原存档未覆盖"); return false; }
     const bool bSaved = UGameplayStatics::SaveGameToSlot(Save, Slot, 0);
     Feedback = bSaved ? TEXT("保存成功，F9 读档") : TEXT("保存失败");
     return bSaved;
@@ -303,6 +311,8 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
         { Feedback = TEXT("存档中的设施无效"); return false; }
         FacilityIds.Add(Record.Id);
     }
+    if (!AWorkStation::ValidateCraftReliefs(*Save))
+    { Feedback=TEXT("存档中的帮工或原运输站无效，世界未改变"); return false; }
     FResourceRestoreTransaction ResourceRestore(GetWorld());
     if(!ResourceRestore.Stage(Save)) { Feedback=TEXT("资源快照无效或不可用，世界未改变"); return false; }
     TSet<FGuid> CreatureIds;
@@ -512,6 +522,10 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
         AWorkStation* DeliveryWorkshop=nullptr;
         for(auto* Facility:RestoredBuilt)if(Facility->PersistentId==Record.DeliveryWorkshopId){DeliveryWorkshop=Facility;break;}
         Pet->Cargo->RestoreSnapshot(Record,HomeRestore.Find(Record.DeliveryCrateId),DeliveryWorkshop);
+        for (const auto& Bench:Save->Facilities)
+            if (Bench.CraftRevision==3 && Bench.CraftHelperId==Record.Id)
+                for (auto* Post:RestoredBuilt)
+                    if (Post->PersistentId==Bench.CraftReturnPostId) { Pet->RestoreCraftRelief(Post); break; }
     }
     UCompanionMemoryComponent::CloseAll(GetWorld());Naming->Close(); Pace->StopSlowWalk(); Gathering->Stop(); CancelMeleeAttack(); Building->Cancel();
     ResourceRestore.Commit();
@@ -690,6 +704,8 @@ void ACFPlayerCharacter::CommandWork()
         }
     }
     if (!Site) { Feedback = TEXT("请靠近工作设施8米内"); return; }
+    if (Site->GetCraftHelper())
+    { Feedback=TEXT("此台正在帮工，先撤单或用F召回帮工伙伴"); return; }
     int32 Count = 0;
     for (TActorIterator<ACreatureCharacter> It(GetWorld()); It; ++It)
         if (IsCommandTarget(*It) && It->Health > 0.0f)
@@ -783,6 +799,7 @@ void ACFPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
     PlayerInputComponent->BindKey(EKeys::F, IE_Pressed, this, &ACFPlayerCharacter::CommandFollow);
     PlayerInputComponent->BindKey(EKeys::F8,IE_Pressed,this,&ACFPlayerCharacter::ToggleCompanionCombatStance);
     PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &ACFPlayerCharacter::CommandWork);
+    PlayerInputComponent->BindKey(FInputChord(EKeys::E,true,false,false,false),IE_Pressed,this,&ACFPlayerCharacter::CommandCraftRelief);
     PlayerInputComponent->BindKey(EKeys::T, IE_Pressed, this, &ACFPlayerCharacter::CommandRest);
     PlayerInputComponent->BindKey(EKeys::P, IE_Pressed, this, &ACFPlayerCharacter::HealCompanion);
     PlayerInputComponent->BindKey(EKeys::Q, IE_Pressed, this, &ACFPlayerCharacter::CommandFocus);

@@ -34,6 +34,9 @@ public:
     FString CraftStatus() const;
     int32 CraftFoodDemand(class ACFPlayerCharacter* Hero) const;
     static bool ValidateCraft(const struct FFacilitySaveRecord& Record);
+    static bool ValidateCraftReliefs(const class UFrontierSaveGame& Save);
+    class ACreatureCharacter* GetCraftHelper() const;
+    const struct FFrontierRecipe* ReadyCraftRecipe(class ACFPlayerCharacter* Hero) const;
 private:
     TWeakObjectPtr<class ACreatureCharacter> CraftWorker;
     void RefreshLabel();

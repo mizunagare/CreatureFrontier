@@ -36,6 +36,12 @@ public:
     virtual void Tick(float DeltaSeconds) override;
     void UpdateCreaturePresentation(float DeltaSeconds);
     void HandleWorkSiteMoved(AWorkStation* Site);
+    bool IsWaitingAtTransport() const;
+    bool BeginCraftRelief(AWorkStation* Bench, ACFPlayerCharacter* Hero);
+    bool ResumeTransportAfterCraft();
+    AWorkStation* GetCraftReturnPost() const;
+    void CancelCraftRelief() { CraftReturnPost.Reset(); }
+    void RestoreCraftRelief(AWorkStation* Post);
     FName GetVisualState() const { return VisualState; }
     FVector GetFollowDestination() const;
     FString GetGatheringStatus() const;
@@ -189,6 +195,7 @@ private:
     void BeginStrikePose(const AActor* Target=nullptr);
     TArray<FTransform> NeutralFeet, NeutralAccents, NeutralEyes, NeutralPupils;
     bool TickHauling(float DeltaSeconds);
+    TWeakObjectPtr<AWorkStation> CraftReturnPost;
     bool TickSeedSupply();
     TWeakObjectPtr<AActor> SeedSupplyTarget;
     double SeedSupplyExpires=0;
