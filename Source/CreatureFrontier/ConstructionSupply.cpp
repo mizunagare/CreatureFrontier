@@ -14,6 +14,29 @@ int32 FConstructionSupply::Available() const
     return Inventory?FMath::Max(0,Inventory->Count(EFrontierItem::Material)-Reserved):0;
 }
 
+FWorkshopDemand FConstructionSupply::Demand() const
+{
+    FWorkshopDemand Result;
+    if(Kind!=WorkshopKind || !IsValid(Actor) || !Inventory || OrderShort<0)return Result;
+    for(TActorIterator<ACreatureCharacter> It(Actor->GetWorld());It;++It)
+    {
+        const auto* Site=It->Construction->GetSite();
+        if(!Site || Site->ConstructionSourceKind!=WorkshopKind || Site->ConstructionCrateId!=Id ||
+            !Site->Definition || !Site->StorageInventory)continue;
+        ++Result.Assigned;
+        const int32 Cargo=It->CargoInventory->Count(EFrontierItem::Material);
+        Result.Transit+=Cargo;
+        const int32 Need=Site->Definition->MaterialCost-Site->StorageInventory->Count(EFrontierItem::Material)-Cargo;
+        if(Need<=0)continue;
+        ++Result.Waiting;
+        Result.SingleSite=Site->PersistentId;
+        Result.Unfilled+=Need;
+    }
+    if(Result.Waiting!=1)Result.SingleSite.Invalidate();
+    Result.Shortfall=FMath::Max(0,Result.Unfilled-Available());
+    return Result;
+}
+
 FString FConstructionSupply::WorkshopHint() const
 {
     if(Kind!=WorkshopKind || !IsValid(Actor) || !Inventory)return {};
@@ -21,24 +44,12 @@ FString FConstructionSupply::WorkshopHint() const
     if(OrderShort<0)return TEXT("材料：委托配方不可用，暂停供料");
     const FString Counts=OrderShort?FString::Printf(TEXT("材料：委托留%d（缺%d） | 施工可用%d"),Reserved,OrderShort,Stock):
         FString::Printf(TEXT("材料：委托留%d | 施工可用%d"),Reserved,Stock);
-    // 只在打开制作台库存时查询。同一台可能供多个工地，台上库存只能抵扣一次。
-    bool Assigned=false;
-    int32 Transit=0,Unfilled=0;
-    for(TActorIterator<ACreatureCharacter> It(Actor->GetWorld());It;++It)
-    {
-        const auto* Site=It->Construction->GetSite();
-        if(!Site || Site->ConstructionSourceKind!=WorkshopKind || Site->ConstructionCrateId!=Id ||
-            !Site->Definition || !Site->StorageInventory)continue;
-        Assigned=true;
-        const int32 Cargo=It->CargoInventory->Count(EFrontierItem::Material);
-        Transit+=Cargo;
-        Unfilled+=FMath::Max(0,Site->Definition->MaterialCost-Site->StorageInventory->Count(EFrontierItem::Material)-Cargo);
-    }
-    if(!Assigned)return Counts;
-    FString Need=Transit || Unfilled?TEXT("待交料"):TEXT("已交齐");
-    if(Unfilled>Stock)
-        Need=OrderShort?FString::Printf(TEXT("共需补%d"),Unfilled-Stock+OrderShort):FString::Printf(TEXT("需补%d"),Unfilled-Stock);
-    return Counts+FString::Printf(TEXT(" | 在途%d | %s"),Transit,*Need);
+    const auto Pending=Demand();
+    if(!Pending.Assigned)return Counts;
+    FString Need=Pending.Transit || Pending.Unfilled?TEXT("待交料"):TEXT("已交齐");
+    if(Pending.Shortfall)
+        Need=OrderShort?FString::Printf(TEXT("共需补%d"),Pending.Shortfall+OrderShort):FString::Printf(TEXT("需补%d"),Pending.Shortfall);
+    return Counts+FString::Printf(TEXT(" | 在途%d | %s"),Pending.Transit,*Need);
 }
 
 FConstructionSupply FConstructionSupply::Inspect(AActor* Candidate)
@@ -102,6 +113,13 @@ bool FConstructionSupply::ValidSources(const UFrontierSaveGame& Save)
         const int32 Deposited=Site->StoredItems.FindRef(EFrontierItem::Material);
         if(Deposited+Pet.CargoItems.FindRef(EFrontierItem::Material)>Site->Definition.Get()->MaterialCost)return false;
         Workers.Add(Site->Id);
+    }
+    for(const auto& Pet:Save.Creatures)
+    {
+        if(!Pet.PickupSiteId.IsValid())continue;
+        const auto* Target=Save.HomeModules.FindByPredicate([&](const auto& R){return R.Id==Pet.PickupSiteId;});
+        if(!Target || !Workers.Contains(Target->Id) || !Target->Definition.Get() ||
+            Pet.PickupLimit>Target->Definition.Get()->MaterialCost)return false;
     }
     for(const auto& Site:Save.HomeModules)
     {

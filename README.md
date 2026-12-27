@@ -1,6 +1,8 @@
 # 幻兽边境
 
-最新试玩：**让伙伴给原屋装门**。打开 `F:\CreatureFrontierBuilds\WorkshopCrewFit\PatioDemo`，双击「31 站在门口，走进屋让伙伴装门」。进地图后按 **F9 → 回车 → Esc**，别先按 F5。往屋里走，给门扇让出位置。木门装好后按 E 开门，出屋让同一只伙伴做饭。自己派工选 23，体验撤销选 30，直接做饭选 32。[操作、材料和验收记录](Docs/WORKSHOP_DOOR_CREW.md)。
+最新试玩：**两位伙伴接力装门**。在 `F:\CreatureFrontierBuilds\WorkshopDuoBuild\PatioDemo` 双击「35 苔跳兽正给制作台送建材」。进地图按 **F9 → 回车 → Esc**，别先按 F5。看苔跳兽送来最后 3 份、烬尾兽接手装门。想自己指挥，选 34；想检查完工后的门和饭料，选 36。原有 01～33 入口也在同一目录。[操作、材料和验收记录](Docs/WORKSHOP_DUO.md)。
+
+上一版：**让伙伴给原屋装门**。打开 `F:\CreatureFrontierBuilds\WorkshopCrewFit\PatioDemo`，双击「31 站在门口，走进屋让伙伴装门」。进地图后按 **F9 → 回车 → Esc**，别先按 F5。往屋里走，给门扇让出位置。木门装好后按 E 开门，出屋让同一只伙伴做饭。自己派工选 23，体验撤销选 30，直接做饭选 32。[操作、材料和验收记录](Docs/WORKSHOP_DOOR_CREW.md)。
 
 上一版：**把做好的饭送回家**。双击 `F:\CreatureFrontierBuilds\WorkshopMealRun\PatioDemo` 中的「27 伙伴在门外送餐，开北门」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。对北门按 **E**，让开门口。想亲手派送选 26（L 单选、V 选台、对食槽 Shift+E），想改主意收回食物选 29。共 29 个独立入口。[送餐和取回步骤](Docs/WORKSHOP_MEAL.md)。
 

@@ -34,6 +34,9 @@ bool UCompanionConstructionComponent::Assign(AHomeModule* Site,AActor* Source,AC
     if(!Supply.Actor || Supply.Actor->GetWorld()!=GetWorld())return false;
     if(Pet->Cargo->Count()>0 && (Site->ConstructionCrateId!=Supply.Id || Site->ConstructionSourceKind!=Supply.Kind))return false;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(*It!=Pet && It->Construction->GetSite()==Site)return false;
+    // 重按同一份派工不是撤单。保留正在这台补料的伙伴和当前施工路径。
+    if(GetSite()==Site && Site->ConstructionCrateId==Supply.Id && Site->ConstructionSourceKind==Supply.Kind &&
+        Pet->Activity==ECreatureActivity::Work)return true;
     Pet->CancelFieldResource();Pet->WorkSite=nullptr;Pet->bResumeWorkAfterRest=false;Pet->ClearCombatOrders();Pet->StopNavigation();
     Restore(Site);
     Site->ConstructionCrateId=Supply.Id;
@@ -77,6 +80,15 @@ void UCompanionConstructionComponent::TryFinish(AHomeModule* Site,ACFPlayerChara
     }
     // 支撑和占位仍由正式完工路径复核，不逐帧重建整个房屋布局或覆盖玩家其他反馈。
     NextFinishCheck=Now+.4;
+    // 只有主人自己的跟随者可以在装门时主动让行。工人仍须等正式占位检查通过。
+    if(Site->GetKind()==EHomeModuleKind::Door)
+        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+        {
+            if(It->Activity!=ECreatureActivity::Follow || It->Health<=0 || It->Tamer!=Hero->GetController() ||
+                It->FeedingSite.IsValid() || It->GetDistanceTo(Site)>550 || Site->ClearsCompletedPawn(*It,It->GetActorLocation()))continue;
+            FVector Yield;
+            It->FindOwnerYield(Yield,false,Site);
+        }
     if(Why.IsEmpty())Why=TEXT("请检查工地材料和支撑");
     if(Why!=FinishWaitReason)
     {

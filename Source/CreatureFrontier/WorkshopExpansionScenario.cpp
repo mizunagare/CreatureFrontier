@@ -912,7 +912,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
         return Count==OtherResources.Num();
     }
 
-    bool CheckMovement()
+    bool CheckMovement(bool CheckFarmDuty=true)
     {
         const double Now=World->GetTimeSeconds(),Dt=Now-LastTime;
         if(!Pet.IsValid() || !Farmer.IsValid() || !Crate.IsValid() || !Craft.IsValid() || !Farm.IsValid() ||
@@ -920,7 +920,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
         if(!Motion(Hero,LastH,VelocityH,Dt) || !Motion(Pet.Get(),LastP,VelocityP,Dt) || !Motion(Farmer.Get(),LastFarmer,VelocityFarmer,Dt))
             return Finish(false,TEXT("motion"));
         if(!Pet->IsActorTickEnabled() || !Farmer->IsActorTickEnabled() || Pet->Health<=0 || Farmer->Health<=0 ||
-            Hero->Health!=InitialHealth || Farmer->WorkSite!=Farm.Get() || Farmer->Activity!=ECreatureActivity::Work ||
+            Hero->Health!=InitialHealth || (CheckFarmDuty && (Farmer->WorkSite!=Farm.Get() || Farmer->Activity!=ECreatureActivity::Work)) ||
             Pet->Tamer!=Hero->GetController() || Farmer->Tamer!=Hero->GetController())return Finish(false,TEXT("health-or-farmer"));
         HeroTravel+=FVector::Dist(LastH,Hero->GetActorLocation());
         PetTravel+=FVector::Dist(LastP,Pet->GetActorLocation());
@@ -1067,6 +1067,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioLatchScenario.inl"
 #include "PatioMealScenario.inl"
 #include "PatioDoorCrewScenario.inl"
+#include "PatioDuoScenario.inl"
 
 bool PrepareExpansion(FPatioLatch* S,UWorld* World,ACFPlayerCharacter* Hero)
 {
@@ -1093,6 +1094,13 @@ bool PrepareExpansion(FPatioLatch* S,UWorld* World,ACFPlayerCharacter* Hero)
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
+    if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioDuo")))
+    {
+        auto Duo=MakeShared<FPatioDuo>();
+        if(!PrepareExpansion(&Duo.Get(),World,Hero) || !Duo->StartDuo())return;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Duo](float){return Duo->TickDuo();}));
+        return;
+    }
     if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioDoorCrew")))
     {
         auto Crew=MakeShared<FPatioDoorCrew>();

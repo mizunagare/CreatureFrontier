@@ -81,6 +81,17 @@ FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
     if(auto* Workshop=GetDeliveryWorkshop())
     {
         const auto Supply=FConstructionSupply::Inspect(Workshop);
+        if(!Building->IsActive() && !Supply.OrderShort && !Workshop->GetCraftHelper())
+        {
+            const auto Pending=Supply.Demand();
+            const auto* Collector=UCompanionCargoComponent::Collector(Workshop);
+            if(Pending.Shortfall && Pending.SingleSite.IsValid() && (!Collector || Collector->Cargo->PickupSite()==Pending.SingleSite))
+            {
+                const FString NextStep=Collector?Collector->Cargo->Status():
+                    FString::Printf(TEXT("工地缺%d | L选跟随伙伴，材料点Shift+E"),Pending.Shortfall);
+                return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n%s"),Supply.Available(),Supply.Reserved,*NextStep);
+            }
+        }
         if(!Building->IsActive() && Workshop->SpareMeals()>0)
             return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n余粮%d | L单选，对食槽Shift+E送1份"),Supply.Available(),Supply.Reserved,Workshop->SpareMeals());
         const TCHAR* Next=Building->IsActive()?TEXT("B退出建造后，瞄准工地按E派工"):TEXT("工地或资源点E派工 | 对空V清除");
@@ -243,7 +254,7 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
             }
             if(auto* Collector=UCompanionCargoComponent::Collector(*It))
             {
-                Record.CraftRevision=4;
+                Record.CraftRevision=Collector->Cargo->PickupSite().IsValid()?5:4;
                 Record.CraftCollectorId=Collector->PersistentId;
             }
             // 不能让无效加工状态覆盖玩家上一次可用存档。

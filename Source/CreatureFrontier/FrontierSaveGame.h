@@ -17,7 +17,7 @@ class UCreatureDefinition;
 class UResourceDefinition;
 
 // 写盘与当前版本上限共用；历史迁移边界继续使用其原始版本号。
-inline constexpr int32 FrontierCurrentSaveVersion=41;
+inline constexpr int32 FrontierCurrentSaveVersion=42;
 
 USTRUCT()
 struct FResourceSaveRecord
@@ -79,9 +79,10 @@ struct FCreatureSaveRecord
     UPROPERTY() FGuid DeliveryCrateId;
     // 与箱子目标互斥；旧档缺字段时不建立设施回运任务。
     UPROPERTY() FGuid DeliveryWorkshopId;
-    // 单趟野外备料与制作台修订4成对；旧运输订单缺字段，保持原循环。
+    // 配方单趟对应制作台修订4；工地补料对应修订5，额外锁定原工地。旧运输保持原循环。
     UPROPERTY() FName PickupRecipe;
     UPROPERTY() int32 PickupLimit=0;
+    UPROPERTY() FGuid PickupSiteId;
     UPROPERTY() bool bReturningCargo=false;
     UPROPERTY() FName EncounterId;
     UPROPERTY() bool bAlpha = false;

@@ -87,7 +87,8 @@ void ACreatureCharacter::TickGathering(float DeltaSeconds,ACFPlayerCharacter* Re
         WorkProgress=0;
         // 已在工作半径内但射线被挡，继续直走可能始终停在同一侧。用可达站位侧移，
         // 不豁免工作距离、体力、采集耗时或实际结算时的第二次视线检查。
-        if(Field && GetDistanceTo(Node)<=220)
+        // 单趟备料也可能在远处被高台吸走目标点。先从资源周围选有完整路径的同层站位。
+        if(Field && (GetDistanceTo(Node)<=220 || Cargo->IsPickup()))
         {
             const double Now=GetWorld()->GetTimeSeconds();
             if(Now<NextNavigationUpdate)return;
@@ -101,6 +102,10 @@ void ACreatureCharacter::TickGathering(float DeltaSeconds,ACFPlayerCharacter* Re
                     *GetNameSafe(Hit.GetActor()),Found,*GetActorLocation().ToString(),Found?*Side.ToString():TEXT("none"));
             }
             if(Found){NavigateTo(Side,12);return;}
+            if(Cargo->IsPickup())
+            {
+                StopNavigation();NextNavigationUpdate=Now+.4;return;
+            }
         }
         FVector Direction=GetActorLocation()-Node->GetActorLocation(); Direction.Z=0;
         if(!Direction.Normalize()) Direction=FVector::ForwardVector;

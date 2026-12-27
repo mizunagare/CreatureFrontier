@@ -16,21 +16,29 @@ struct FPatioDoorCrew : FPatioLatch
             Site->ConstructionSourceKind==FConstructionSupply::WorkshopKind;
     }
 
-    bool DoorAccounts()
+    bool DoorAccounts(bool Duo=false,bool NoOrder=false)
     {
         if(!Site.IsValid() || !West.IsValid() || West->DoorState!=(Step==EStep::WestOnly && Phase>=0?2:1) || !Trough.IsValid() || !Post.IsValid() ||
             !Supply.IsValid() || !Reed.IsValid() || !CheckPatio() || Crate->StorageInventory->Count(Material) ||
-            Farmer->Experience!=50 || Farmer->Cargo->Count() || Farmer->CarriedFood || Farmer->CarriedSeeds ||
+            Farmer->CarriedFood || Farmer->CarriedSeeds || Farmer->Cargo->Count()!=Farmer->CargoInventory->Count(Material) ||
             Pet->CarriedFood || Pet->CarriedSeeds || Pet->GetFieldResource() || Pet->HasMealRun() ||
             Pet->Cargo->HasOrder() || Pet->Cargo->Count()!=CarriedNow() || Pet->GetCraftReturnPost() ||
             Trough->PersistentId!=TroughId || Trough->StoredFood || Post->PersistentId!=PostId || Farm->StoredFood ||
-            Brush->Remaining!=5 || Reed->Remaining!=5 || Supply->Remaining!=4 || !Craft->GetActorTransform().Equals(SideBench(),.1) ||
+            Reed->Remaining!=5 || Supply->Remaining!=4 || !Craft->GetActorTransform().Equals(SideBench(),.1) ||
             Hero->Inventory->Count(Food) || Hero->Inventory->Count(Fiber) || Hero->Inventory->Count(Seeds) ||
             Craft->CraftInventory->Count(Fiber) || Craft->CraftInventory->Count(Seeds))return false;
 
+        const int32 Harvested=5-Brush->Remaining;
+        if(Harvested<0 || Harvested>(Duo?3:0) || Farmer->Experience!=50+Harvested || Farmer->Cargo->Count()>Harvested)return false;
         const bool ClosedJob=!Site->bUnderConstruction && Site->GetKind()==EHomeModuleKind::Door;
         const int32 Meals=Craft->CraftInventory->Count(Food);
-        if(Meals==0)
+        if(NoOrder)
+        {
+            const auto Bench=FConstructionSupply::Inspect(Craft.Get());
+            if(!Duo || Meals || !Craft->CraftRecipeId.IsNone() || Craft->bCraftUsesLocalStock || Craft->CraftWork ||
+                Bench.Reserved || Bench.Available()!=TableStock())return false;
+        }
+        else if(Meals==0)
         {
             const auto* Recipe=Craft->ReadyCraftRecipe(Hero);
             const auto Bench=FConstructionSupply::Inspect(Craft.Get());
@@ -40,7 +48,7 @@ struct FPatioDoorCrew : FPatioLatch
         }
         else if(Meals!=1 || Step!=EStep::Open || !FinalMeal())return false;
         if(Pet->Experience!=34+Meals || InBag()+TableStock()+CarriedNow()+Supplied()+2*Meals+
-            Site->PaidMaterials+(ClosedJob?4:0)!=22)return false;
+            Site->PaidMaterials+(ClosedJob?4:0)+Farmer->Cargo->Count()!=22+Harvested)return false;
         if(!Site->bUnderConstruction)
         {
             Fitted=ClosedJob;
@@ -106,15 +114,15 @@ struct FPatioDoorCrew : FPatioLatch
         return Finish(true,Detail);
     }
 
-    bool TransferBatch()
+    bool TransferBatch(int32 Keep=0)
     {
         const int32 Held=CarriedNow(),Paid=Supplied();
         if(!BoundWorker() || Paid<LastDelivery || Site->ConstructionWork<OldProgress ||
-            (Site->ConstructionWork>0 && Paid!=12) || Paid+Held+TableStock()!=14 || InBag())return false;
+            (Site->ConstructionWork>0 && Paid!=12) || Paid+Held+TableStock()!=14-Keep || InBag()!=Keep)return false;
         if(Held>LastCarry)
         {
             if(LastCarry || Loads>=4 || Held!=3 || Paid!=LastDelivery || Pet->GetDistanceTo(Craft.Get())>221 ||
-                TableStock()!=14-3*(Loads+1))return false;
+                TableStock()!=14-Keep-3*(Loads+1))return false;
             ++Loads;
             UE_LOG(LogTemp,Display,TEXT("CF_CREW_TAKE PASS batch=%d held=3 stock=%d dist=%.1f"),Loads,TableStock(),Pet->GetDistanceTo(Craft.Get()));
         }
@@ -127,8 +135,9 @@ struct FPatioDoorCrew : FPatioLatch
         return true;
     }
 
-    bool OrderDoor()
+    bool OrderDoor(bool LeaveGap=false)
     {
+        const int32 Keep=LeaveGap?3:0;
         if(Phase<6 && !WaitInside())return Finish(false,TEXT("crew-worker-left"));
         if(Phase==-1)
         {
@@ -138,12 +147,15 @@ struct FPatioDoorCrew : FPatioLatch
                 !CFInputQA::Press(Hero,EKeys::E) || Hero->Storage->GetWorkshop()!=Craft.Get() ||
                 Hero->Storage->GetSelection()!=int32(Material) || !CFInputQA::Press(Hero,EKeys::Right) ||
                 InBag() || TableStock()!=14 || !DoorAccounts())return Finish(false,TEXT("crew-stock"));
-            Phase=0;Photo(TEXT("CrewBench"),BenchAim());return true;
+            for(int32 I=0;I<Keep;++I)
+                if(!CFInputQA::Press(Hero,EKeys::BackSpace) || InBag()!=I+1 || TableStock()!=13-I || !DoorAccounts())
+                    return Finish(false,TEXT("duo-set-aside"));
+            Phase=0;Photo(LeaveGap?TEXT("DuoStock"):TEXT("CrewBench"),BenchAim());return true;
         }
         if(Phase==0)
         {
             if(!CFInputQA::Press(Hero,EKeys::E) || Hero->Storage->IsOpen() || !CFInputQA::Press(Hero,EKeys::V) ||
-                Hero->GetConstructionSupply()!=Craft.Get() || !Hero->GetDeliverySelectionStatus().Contains(TEXT("可用12 | 委托留2")))
+                Hero->GetConstructionSupply()!=Craft.Get() || !Hero->GetDeliverySelectionStatus().Contains(LeaveGap?TEXT("可用9 | 委托留2"):TEXT("可用12 | 委托留2")))
                 return Finish(false,TEXT("crew-select"));
             return Plan(FVector(0,-100,60),1) || Finish(false,TEXT("crew-look"));
         }
@@ -165,20 +177,21 @@ struct FPatioDoorCrew : FPatioLatch
             Face(DoorAim());
             if(!CastChecked<APlayerController>(Hero->GetController())->IsInputKeyDown(EKeys::RightShift))
                 return LastTime-At<1 || Finish(false,TEXT("crew-modifier"));
-            if(LastTime-At>4 || !CFInputQA::Press(Hero,EKeys::Insert) || InBag() || TableStock()!=14)
+            if(LastTime-At>4 || !CFInputQA::Press(Hero,EKeys::Insert) || InBag()!=Keep || TableStock()!=14-Keep)
                 return Finish(false,TEXT("crew-confirm"));
             if(Phase==3)
             {
                 if(!Opened() || !Hero->Feedback.Contains(TEXT("需12份材料")) || !Hero->Feedback.Contains(TEXT("完工退料4份")))
                     return Finish(false,TEXT("crew-price"));
-                Phase=4;Photo(TEXT("CrewPrice"),DoorAim());return true;
+                Phase=4;if(!LeaveGap)Photo(TEXT("CrewPrice"),DoorAim());return true;
             }
             Shift(false);
             if(!Hero->Feedback.Contains(TEXT("料源已选")) || !IsDoorJob() || Site->ConstructionCrateId.IsValid() ||
                 Supplied() || !CFInputQA::Press(Hero,EKeys::B) || Hero->Building->IsActive() || !DoorAccounts() ||
-                !Site->ConstructionStatus(Hero).Contains(TEXT("所选台备料充足")))return Finish(false,TEXT("crew-plan"));
-            UE_LOG(LogTemp,Display,TEXT("CF_CREW_PLAN PASS open=1 table=14 keep=2 spent=0 old=8 new=12"));
-            Phase=5;Photo(TEXT("CrewPlan"),DoorAim());return true;
+                !Site->ConstructionStatus(Hero).Contains(LeaveGap?TEXT("所选台还差3份材料"):TEXT("所选台备料充足")))
+                return Finish(false,TEXT("crew-plan"));
+            UE_LOG(LogTemp,Display,TEXT("CF_CREW_PLAN PASS open=1 table=%d keep=2 spent=0 old=8 new=12"),TableStock());
+            Phase=5;if(!LeaveGap)Photo(TEXT("CrewPlan"),DoorAim());return true;
         }
         if(Phase==5)
         {

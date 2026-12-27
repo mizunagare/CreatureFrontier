@@ -1,5 +1,6 @@
 #include "CreatureCharacter.h"
 #include "CompanionClearance.h"
+#include "CompanionCargoComponent.h"
 #include "CFPlayerCharacter.h"
 #include "WorkStation.h"
 #include "HomeModule.h"
@@ -84,29 +85,39 @@ const ACharacter* ACreatureCharacter::FindFollowPathBlocker(const FVector& Desti
     return FrontierFollowPath::Blocker(this,GetActorLocation(),Destination);
 }
 
-bool ACreatureCharacter::FindOwnerYield(FVector& Out,bool WaitingForSupply)
+bool ACreatureCharacter::FindOwnerYield(FVector& Out,bool WaitingForSupply,const AHomeModule* Door)
 {
     const auto* Hero=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;
     // 设施休息分支先核对空手和待复工条件，再复用跟随时的近距输入判定与整条路径检查。
     const bool StationRest=Activity==ECreatureActivity::Rest && IsValid(WorkSite) && !bResumeWorkAfterRest;
-    if(!Hero || (Activity!=ECreatureActivity::Follow && !StationRest && !(WaitingForSupply && Activity==ECreatureActivity::Work)))return false;
+    const bool ReturningRest=Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && !WorkSite && !FeedingSite.IsValid() &&
+        GetFieldResource() && Cargo->IsPickup() && Cargo->IsReturning() && Cargo->Count()>0 && Cargo->GetDestination() &&
+        Stamina>=1 && Nutrition>0;
+    if(!Hero || (Activity!=ECreatureActivity::Follow && !StationRest && !ReturningRest &&
+        !(WaitingForSupply && Activity==ECreatureActivity::Work)))return false;
     const double Now=GetWorld()->GetTimeSeconds();
     if(Now<OwnerYieldUntil && FVector::Dist2D(GetActorLocation(),OwnerYieldGoal)>12){Out=OwnerYieldGoal;return true;}
-    const FVector Intent=Hero->GetLastMovementInputVector().GetSafeNormal2D(),Offset=GetActorLocation()-Hero->GetActorLocation();
+    const FVector Intent=Door?Door->GetActorTransform().GetUnitAxis(EAxis::Y):Hero->GetLastMovementInputVector().GetSafeNormal2D();
+    const FVector Offset=GetActorLocation()-Hero->GetActorLocation();
     const auto* Shape=GetCapsuleComponent();const float Combined=Shape->GetScaledCapsuleRadius()+Hero->GetCapsuleComponent()->GetScaledCapsuleRadius();
-    if(Intent.IsNearlyZero() || FMath::Abs(Offset.Z)>40 || Offset.Size2D()>Combined+30 || FVector::DotProduct(Intent,Offset.GetSafeNormal2D())<.65 || Now<NextOwnerYieldSearch)return false;
+    if(Intent.IsNearlyZero() || Now<NextOwnerYieldSearch)return false;
+    if(!Door && (FMath::Abs(Offset.Z)>40 || Offset.Size2D()>Combined+30 || FVector::DotProduct(Intent,Offset.GetSafeNormal2D())<.65))return false;
     NextOwnerYieldSearch=Now+.4;auto* Nav=FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());if(!Nav)return false;
     const bool Trace=FParse::Param(FCommandLine::Get(),TEXT("CFRenovationTrace"));
     const FVector Side(-Intent.Y,Intent.X,0);double Best=DBL_MAX;FVector Goal=FVector::ZeroVector;bool ForwardFallback=false;
     // 优先侧步；窄通道两侧都被设施封住时，才短暂向前让行。
     // 所有候选仍检查同层投影、完整路径与真实胶囊扫掠，不穿过主人或跳到其他楼层。
-    for(int32 Index=0;Index<8;++Index)
+    for(int32 Index=0;Index<(Door?14:8);++Index)
     {
         if(Index==4){if(Best<DBL_MAX)break;ForwardFallback=true;}
-        const FVector CandidateOffset=Index<4?Side*(Index%2?-1:1)*(90+(Index/2)*40):Index<6?Intent*(130+(Index-4)*100):Intent*170+Side*(Index%2?-60:60);
+        // 门扇向本地正 Y 展开；仅在完工受阻时尝试更远的同层站位，不能挤过门柱。
+        const FVector CandidateOffset=Index<4?Side*(Index%2?-1:1)*(90+(Index/2)*40):
+            Index<6?Intent*(130+(Index-4)*100):Index<8?Intent*170+Side*(Index%2?-60:60):
+            Index<10?Side*(Index%2?-225:225):Intent*260+Side*(Index%2?-1:1)*(60+(Index-10)/2*80);
         const auto Candidate=GetActorLocation()+CandidateOffset-FVector(0,0,Shape->GetScaledCapsuleHalfHeight());
         FNavLocation Projected;if(!Nav->ProjectPointToNavigation(Candidate,Projected,FVector(35,35,60))){if(Trace)UE_LOG(LogTemp,Display,TEXT("CF_OWNER_YIELD_CANDIDATE index=%d reason=projection"),Index);continue;}
         const auto Center=Projected.Location+FVector(0,0,Shape->GetScaledCapsuleHalfHeight());
+        if(Door && !Door->ClearsCompletedPawn(this,Center))continue;
         if(FVector::Dist2D(Center,Hero->GetActorLocation())<Combined+24 || FVector::Dist2D(Center,GetActorLocation())<45){if(Trace)UE_LOG(LogTemp,Display,TEXT("CF_OWNER_YIELD_CANDIDATE index=%d reason=distance"),Index);continue;}
         FCollisionQueryParams Query(SCENE_QUERY_STAT(OwnerYield),false,this);
         if(GetWorld()->OverlapBlockingTestByChannel(Center,FQuat::Identity,ECC_Pawn,FCollisionShape::MakeCapsule(Shape->GetScaledCapsuleRadius()-1,Shape->GetScaledCapsuleHalfHeight()-1),Query)){if(Trace)UE_LOG(LogTemp,Display,TEXT("CF_OWNER_YIELD_CANDIDATE index=%d reason=overlap goal=%s"),Index,*Center.ToString());continue;}
@@ -125,7 +136,13 @@ bool ACreatureCharacter::FindOwnerYield(FVector& Out,bool WaitingForSupply)
         if(Trace)UE_LOG(LogTemp,Display,TEXT("CF_OWNER_YIELD_CANDIDATE index=%d reason=%s goal=%s"),Index,Clear?TEXT("accepted"):TEXT("sweep"),*Center.ToString());
         if(Clear && Path->GetPathLength()<Best){Best=Path->GetPathLength();Goal=Projected.Location;}
     }
-    if(Best==DBL_MAX)return false;OwnerYieldGoal=Goal;OwnerYieldUntil=Now+1.2;Out=Goal;
+    if(Best==DBL_MAX)return false;
+    if(Door)
+    {
+        StopNavigation();NextNavigationUpdate=0;
+        if(Trace)UE_LOG(LogTemp,Display,TEXT("CF_DOOR_YIELD from=%s goal=%s length=%.1f"),*GetActorLocation().ToString(),*Goal.ToString(),Best);
+    }
+    OwnerYieldGoal=Goal;OwnerYieldUntil=Now+1.2;Out=Goal;
     if(Trace || FParse::Param(FCommandLine::Get(),TEXT("CFHomeExpansionRead")) || FParse::Param(FCommandLine::Get(),TEXT("CFHomeExpansionTest")))
     {UE_LOG(LogTemp,Display,TEXT("CF_OWNER_YIELD pet=%s goal=%s length=%.1f fallback=%d"),*PersistentId.ToString(),*Goal.ToString(),Best,ForwardFallback);}
     return true;

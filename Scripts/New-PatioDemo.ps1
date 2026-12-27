@@ -7,7 +7,8 @@ param(
     [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PassageRuns,
     [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$LatchRuns,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$MealRuns,
-    [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$CrewRuns
+    [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$CrewRuns,
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$DuoRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
@@ -17,6 +18,7 @@ if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的�
 if($PassageRuns -and !$PickupRuns){throw '北门改建只能从第十七段的四份建材档接续'}
 if($MealRuns -and !$LatchRuns){throw '送餐必须从第二十六段的制作台完工档开始'}
 if($CrewRuns -and !$MealRuns){throw '伙伴装门从第23段分支，请先提供完整的前29段记录'}
+if($DuoRuns -and !$CrewRuns){throw '双伙伴补料从第23段分支，请先提供完整的前33段记录'}
 if($LatchRuns -and !$PassageRuns){throw '安装木门必须接续第二十一段的饭后档'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
@@ -100,6 +102,14 @@ if($CrewRuns){
         @{Folder='PatioCrewWait';Title='31 站在门口，走进屋让伙伴装门';Run=$CrewRuns[1];Parent=29;Supply='CrewWait'},
         @{Folder='PatioCrewDone';Title='32 伙伴已装好门，开门出屋做饭';Run=$CrewRuns[2];Parent=30;Supply='CrewFinish'},
         @{Folder='PatioCrewMeal';Title='33 伙伴做好晚餐，去制作台收货';Run=$CrewRuns[3];Parent=31;Supply='CrewOpen'}
+    )
+}
+if($DuoRuns){
+    # 从同一个开放门框重新起步，背包保留三份，台里留足做饭材料。
+    $chapters+=@(
+        @{Folder='PatioDuoGap';Title='34 装门缺三份，去农圃找苔跳兽';Run=$DuoRuns[0];Parent=22;Supply='DuoGap'},
+        @{Folder='PatioDuoHaul';Title='35 苔跳兽正给制作台送建材';Run=$DuoRuns[1];Parent=33;Supply='DuoPick'},
+        @{Folder='PatioDuoDone';Title='36 两位伙伴装好门，预留的饭料还在';Run=$DuoRuns[2];Parent=34;Supply='DuoDone'}
     )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。

@@ -17,6 +17,7 @@
 #include "WorkStation.h"
 #include "ConstructionSupply.h"
 #include "ResourceNode.h"
+#include "ResourceDefinition.h"
 #include "ResearchComponent.h"
 #include "StorageInteractionComponent.h"
 #include "HomeModule.h"
@@ -123,8 +124,20 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
     else if(auto* Node=Player->TraceResource())
     {
         Audit.Context=EFrontierHUDContext::Resource;Rows.Add({TEXT("资源"),Blue});Rows.Add({Node->GetStatus(),Yellow,4});
-        if(auto* Selected=Player->GetDeliveryWorkshop();Selected && Selected->bCraftUsesLocalStock)
-            Rows.Add({TEXT("E 连续采集 | L单选跟随伙伴，Shift+E补一趟"),Green,2});
+        if(auto* Selected=Player->GetDeliveryWorkshop())
+        {
+            const auto Source=FConstructionSupply::Inspect(Selected);
+            const auto Pending=Source.Demand();
+            if(auto* Collector=UCompanionCargoComponent::Collector(Selected))
+                Rows.Add({Collector->Cargo->Status()+TEXT("\nL选采集伙伴，F召回 | 对伙伴Z取回"),Green,3});
+            else if(Node->Definition && Node->Definition->OutputItem==EFrontierItem::Material &&
+                !Source.OrderShort && Pending.Shortfall && !Selected->GetCraftHelper())
+                Rows.Add({Pending.SingleSite.IsValid()?
+                    FString::Printf(TEXT("工地缺%d份 | E 连续采集\nL单选空手跟随伙伴，Shift+E补一趟"),Pending.Shortfall):
+                    FString(TEXT("多处工地待领料，请分开料源或亲自补料")),Green,2});
+            else if(Selected->bCraftUsesLocalStock)
+                Rows.Add({TEXT("E 连续采集 | L单选跟随伙伴，Shift+E补一趟"),Green,2});
+        }
     }
     else if(auto* Crate=Player->Storage->TraceCrate())
     {
@@ -169,6 +182,10 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
                 Rows.Add({Collector->Cargo->Status()+TEXT("\n交后跟随 | F召回，Z取回资源"),Green,3});
             else if (Site->GetCraftHelper())
                 Rows.Add({TEXT("帮工中 | 完工或撤单后回原运输站\nF 召回帮工伙伴并取消返岗"),Green,2});
+            else if (const auto Pending=Supply.Demand(); Pending.Shortfall && !Supply.OrderShort)
+                Rows.Add({Pending.SingleSite.IsValid()?
+                    FString::Printf(TEXT("工地缺%d份 | V选台，L单选空手伙伴\n对材料点Shift+E补一趟，或C再E存料"),Pending.Shortfall):
+                    FString(TEXT("多处工地待领料，请分开料源或亲自补料")),Yellow,2});
             else if (Site->bCraftUsesLocalStock)
                 Rows.Add({TEXT("Shift+E：空闲运输伙伴帮工后返岗\nV选台，L单选跟随伙伴，对资源Shift+E备料"),Yellow,2});
             else if(Site->SpareMeals()>0)Rows.Add({TEXT("V选台，L单选伙伴，对食槽Shift+E送1份"),Yellow,2});

@@ -2,6 +2,7 @@
 #include "ConstructionSupply.h"
 #include "CreatureCharacter.h"
 #include "CompanionConstructionComponent.h"
+#include "CompanionCargoComponent.h"
 #include "HomeModule.h"
 #include "HomeLayout.h"
 #include "CFPlayerCharacter.h"
@@ -195,6 +196,10 @@ bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
         if(Supplied>0 && !Module->StorageInventory->TransferTo(Hero->Inventory,{{EFrontierItem::Material,Supplied}})){Hero->Feedback=TEXT("请腾出背包空间接收全部已交施工材料");return false;}
         // 退款成功才结束这处任务，不能让下一帧把主动取消误报成工作目标丢失。
         int32 InTransit=0;
+        // 撤销工人时会联动结束补料，先记录另一位伙伴已经采到的实物。
+        if(Module->PersistentId.IsValid())
+            for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+                if(It->Cargo->PickupSite()==Module->PersistentId)InTransit+=It->CargoInventory->Count(EFrontierItem::Material);
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
         {
             if(It->Construction->GetSite()!=Module)continue;

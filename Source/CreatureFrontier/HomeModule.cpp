@@ -13,10 +13,21 @@
 #include "Components/CapsuleComponent.h"
 #include "HomeLayout.h"
 #include "ConstructionSupply.h"
+#include "WorkStation.h"
 #include "CreatureCharacter.h"
 #include "CompanionConstructionComponent.h"
 #include "CompanionCargoComponent.h"
 #include "EngineUtils.h"
+
+void AHomeModule::ClearConstructionSource()
+{
+    // 取消、换台或完工后，旧的采集单不能跟着同一编号去补下一次改建。已采材料仍由采集者携带。
+    if(ConstructionSourceKind==FConstructionSupply::WorkshopKind && PersistentId.IsValid() && GetWorld())
+        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+            if(It->Cargo->PickupSite()==PersistentId)It->Cargo->EndPickup();
+    ConstructionCrateId.Invalidate();
+    ConstructionSourceKind=0;
+}
 
 void UHomePassageNavigation::CalcAndCacheBounds() const
 {
@@ -252,6 +263,15 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
                 FString::Printf(TEXT("缺料等待 | 制作台可用0，委托留%d"),Supply.Reserved);
             Action=Stock?TEXT("等待伙伴取料，请留出通路"):Supply.Reserved?
                 TEXT("瞄准原台按C，再E补料或Shift+回车撤单"):TEXT("瞄准原台按C再按E补料，自动继续");
+            if(!Stock)
+            {
+                const auto* Workshop=Cast<AWorkStation>(Supply.Actor);
+                const auto* Collector=UCompanionCargoComponent::Collector(Workshop);
+                if(Collector && Collector->Cargo->PickupSite()==PersistentId)
+                    Action=Collector->Cargo->Status();
+                else if(!Supply.OrderShort && !Collector && Workshop && !Workshop->GetCraftHelper() && Supply.Demand().SingleSite==PersistentId)
+                    Action=TEXT("原台C再E存料，或V选台\nL选空手跟随伙伴，对材料点Shift+E");
+            }
         }
         else if(Definition && StorageInventory->Count(EFrontierItem::Material)<Definition->MaterialCost && Stock==0){State=TEXT("缺料等待 | 原箱材料0");Action=TEXT("E开原箱存材料，自动继续");}
         else {State=FString::Printf(TEXT("施工任务进行中 | 箱内材料%d"),Stock);Action=TEXT("等待伙伴靠近，保持工地净空");}
