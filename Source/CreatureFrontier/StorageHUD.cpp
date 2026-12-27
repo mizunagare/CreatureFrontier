@@ -1,14 +1,15 @@
 #include "CFHUD.h"
 #include "CFPlayerCharacter.h"
 #include "StorageInteractionComponent.h"
-#include "HomeModule.h"
+#include "WorkStation.h"
+#include "ConstructionSupply.h"
 #include "InventoryComponent.h"
 #include "CraftingCatalog.h"
 #include "Engine/Canvas.h"
 
 void ACFHUD::DrawStorage(ACFPlayerCharacter* Player)
 {
-    auto* Stock=Player->Storage->GetInventory(); const bool Workshop=Player->Storage->GetWorkshop()!=nullptr;
+    auto* Stock=Player->Storage->GetInventory(); auto* Workshop=Player->Storage->GetWorkshop();
     const auto* Catalog=UCraftingCatalog::Load(); if(!Stock || !Catalog) return;
     const float Left=Canvas->ClipX-488;
     const int32 ItemCount=static_cast<int32>(EFrontierItem::Count);
@@ -32,6 +33,7 @@ void ACFHUD::DrawStorage(ACFPlayerCharacter* Player)
     DrawText(TEXT("上下选择 | 回车存入1个"),FLinearColor::White,Left+14,FooterY);
     DrawText(TEXT("退格键 取出1个"),FLinearColor::White,Left+14,FooterY+26);
     DrawText(TEXT("右方向键整组存入 | 左方向键整组取出"),FLinearColor::White,Left+14,FooterY+52);
-    DrawText(TEXT("整组转移仅在容量足够时进行。F5 保存。"),FLinearColor::Green,Left+14,FooterY+78);
-    DrawText(Workshop?TEXT("拆除前请先取空设施物资。"):TEXT("拆除前请先清空箱子。"),FLinearColor::Green,Left+14,FooterY+104);
+    DrawText(Workshop?TEXT("整组需足够容量 | 拆除前取空 | F5 保存"):TEXT("整组转移仅在容量足够时进行。F5 保存。"),FLinearColor::Green,Left+14,FooterY+78);
+    if(Workshop)DrawText(FConstructionSupply::Inspect(Workshop).WorkshopHint(),FLinearColor::Yellow,Left+14,FooterY+104);
+    else DrawText(TEXT("拆除前请先清空箱子。"),FLinearColor::Green,Left+14,FooterY+104);
 }

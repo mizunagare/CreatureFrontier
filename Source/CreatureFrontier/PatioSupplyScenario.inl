@@ -5,6 +5,7 @@ struct FPatioSupply : FPatioAssist
     bool BrushFixture=false, Weaving=false, Hauling=false, Faults=false, Ready=false, Worked=false;
     bool ReserveOrder=false,ResumeOrder=false,OrderPlaced=false,RefundCheck=false;
     bool BeginBreak=false, ColdRest=false, Reassign=false, Woke=false;
+    bool Refill=false, Deposit=false, PanelClosed=false, TakeBack=false;
     float StandStamina=0;
     TWeakObjectPtr<AHomeModule> Site;
     int32 StartingXP=0,Loads=0,LastCarry=0,LastDelivery=0;
@@ -39,8 +40,11 @@ struct FPatioSupply : FPatioAssist
         RefundCheck=FParse::Param(FCommandLine::Get(),TEXT("CFPatioRefund"));
         ReserveOrder=FParse::Param(FCommandLine::Get(),TEXT("CFPatioReserve"));
         ResumeOrder=FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupplyWait"));
+        Refill=FParse::Param(FCommandLine::Get(),TEXT("CFPatioRefill"));
+        Deposit=FParse::Param(FCommandLine::Get(),TEXT("CFPatioDeposit"));
+        TakeBack=FParse::Param(FCommandLine::Get(),TEXT("CFPatioTakeBack"));
         if(!BindSupply() || !OldBench.Equals(Connected(),.1) || InitialFood || Supply->Remaining!=4 ||
-            Hero->Inventory->Count(Material) || Hero->Inventory->Count(Fiber) || Crate->StorageInventory->Count(Material) ||
+            Hero->Inventory->Count(Material)!=int32(Deposit) || Hero->Inventory->Count(Fiber) || Crate->StorageInventory->Count(Material) ||
             !Brush->Definition || Brush->Definition->OutputItem!=Material || Hero->HasDeliverySelection() ||
             !Post->GetActorLocation().Equals(FVector(0,-900,-15),.1))return Finish(false,TEXT("supply-origin"));
         const auto* Source=Cast<UFrontierSaveGame>(UGameplayStatics::LoadGameFromSlot(TEXT("FrontierSlot"),0));
@@ -48,8 +52,10 @@ struct FPatioSupply : FPatioAssist
         if(!Worker || !Worker->Transform.GetLocation().Equals(LastP,.1) || !Source->PlayerTransform.GetLocation().Equals(LastH,.1) ||
             !FMath::IsNearlyEqual(Pet->Nutrition,Worker->Nutrition) || !FMath::IsNearlyEqual(Pet->Stamina,Worker->Stamina))
             return Finish(false,TEXT("supply-poses"));
-        InitialBrush=Brush->Remaining+(Weaving || Hauling?1:0);
+        InitialBrush=Brush->Remaining+(Weaving || Hauling?1:0)+int32(Deposit);
         InitialReed=Reed->Remaining+(Weaving || Hauling?2:0);
+        if((Refill || Deposit) && (!Hauling || !ResumeOrder || (Refill && Deposit) ||
+            InitialBrush!=24 || InitialReed!=9 || !KeptOrder()))return Finish(false,TEXT("restock-source"));
         StartingXP=Pet->Experience;
         PreviousNutrition=Pet->Nutrition;PreviousFarmerNutrition=Farmer->Nutrition;
         PreviousStock=Trough->StoredFood;PreviousMeals=Pet->CarriedFood;
@@ -143,7 +149,8 @@ struct FPatioSupply : FPatioAssist
         const int32 Total=Hero->Inventory->Count(Material)+Craft->CraftInventory->Count(Material)+InPaw+
             (Site.IsValid()?Site->StorageInventory->Count(Material)+Site->PaidMaterials:0);
         const bool Done=Hauling || (Weaving && (Craft->CraftRecipeId.IsNone() || OrderPlaced));
-        if(Wood<0 || Wood>1 || Reeds<0 || Reeds>2 || Pet->Cargo->Count()!=InPaw || InPaw>3 ||
+        if((Refill || Deposit) && (!KeptOrder() || Reeds!=2 || Wood<(Deposit?2:1)))return false;
+        if(Wood<0 || Wood>((Refill || Deposit)?2:1) || Reeds<0 || Reeds>2 || Pet->Cargo->Count()!=InPaw || InPaw>3 ||
             Total!=Wood+(Done?3:0) || Hero->Inventory->Count(Fiber)+Craft->CraftInventory->Count(Fiber)+(Done?2:0)!=Reeds ||
             Pet->Experience!=StartingXP+Delivered+int32(Done && !Hauling))return false;
         for(const auto& Entry:Bag)
@@ -402,6 +409,8 @@ struct FPatioSupply : FPatioAssist
         const int32 Paid=Site->PaidMaterials;
         const int32 Waiting=Site->StorageInventory->Count(Material);
         const int32 OnTable=Craft->CraftInventory->Count(Material);
+        const int32 Remainder=Deposit?1:0;
+        if(Deposit && !CheckDeliveryPanel(Current,Waiting))return Finish(false,TEXT("deposit-panel"));
         if(LastTime-At>90)return Finish(false,TEXT("supply-delivery-time"));
         if(Site->bUnderConstruction)
         {
@@ -410,10 +419,10 @@ struct FPatioSupply : FPatioAssist
                 return Finish(false,TEXT("supply-job"));
             if(Current>LastCarry)
             {
-                if(LastCarry || Current!=1 || Loads!=1 || Waiting!=3 || OnTable!=0 ||
+                if(LastCarry || Current!=1 || Loads!=1 || Waiting!=3 || OnTable!=Remainder ||
                     Pet->GetDistanceTo(Craft.Get())>221)return Finish(false,TEXT("supply-last-load"));
                 ++Loads;
-                UE_LOG(LogTemp,Display,TEXT("CF_BENCH_RELOAD PASS table=0 cargo=1 delivered=3 trips=2"));
+                UE_LOG(LogTemp,Display,TEXT("CF_BENCH_RELOAD PASS table=%d cargo=1 delivered=3 trips=2"),OnTable);
             }
             if(Waiting>LastDelivery)
             {
@@ -425,13 +434,13 @@ struct FPatioSupply : FPatioAssist
             if(!Worked && Current==3){Photo(TEXT("Loaded"),SiteAim());Worked=true;}
             if(Site->ConstructionWork>0)
             {
-                if(Loads!=2 || Waiting!=4 || Current || OnTable)return Finish(false,TEXT("supply-spend"));
+                if(Loads!=2 || Waiting!=4 || Current || OnTable!=Remainder)return Finish(false,TEXT("supply-spend"));
                 Ready=true;
                 if(Site->ConstructionWork>1)Photo(TEXT("Building"),SiteAim());
             }
             return true;
         }
-        if(!Ready || Loads!=2 || LastDelivery!=4 || Paid!=4 || OnTable || Current || Waiting ||
+        if(!Ready || Loads!=2 || LastDelivery!=4 || Paid!=4 || OnTable!=Remainder || (Deposit && !PanelClosed) || Current || Waiting ||
             Site->ConstructionCrateId.IsValid() || Site->ConstructionSourceKind || Site->ConstructionWork!=0 ||
             Pet->Construction->GetSite() || Pet->Activity!=ECreatureActivity::Follow || (!ResumeOrder && PetTravel<100))
             return Finish(false,TEXT("supply-settle"));
@@ -448,7 +457,7 @@ struct FPatioSupply : FPatioAssist
             !Site.IsValid() || Site->bUnderConstruction || Site->PaidMaterials!=4 || Site->ConstructionCrateId.IsValid() ||
             Site->ConstructionSourceKind || Trough->StoredFood!=FoodBefore || !AuditSupply())
             return Finish(false,TEXT("supply-final-read"));
-        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_BUILT PASS modules=10 cost=4 trips=2 stock=0 crate=0 restored=1 travel=%.1f"),PetTravel);
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_BUILT PASS modules=10 cost=4 trips=2 stock=%d crate=0 restored=1 travel=%.1f"),OnTable,PetTravel);
         // 从缺料档继续时，工人可能恰站在两个目标的交集。必须在交付后实际跟随出院。
         if(ResumeOrder){Phase=25;At=LastTime;return true;}
         return Finish(true,TEXT("patio-built"));
@@ -459,7 +468,8 @@ struct FPatioSupply : FPatioAssist
         if(!Site.IsValid() || !Site->GetActorEnableCollision() || Site->bUnderConstruction ||
             Site->PaidMaterials!=4 || Site->ConstructionCrateId.IsValid() || Site->ConstructionSourceKind ||
             Pet->Activity!=ECreatureActivity::Follow || Pet->Construction->GetSite() || Pet->Cargo->Count() ||
-            Craft->CraftInventory->Count(Material) || !Craft->CraftRecipeId.IsNone() || !OriginalHome())return false;
+            Craft->CraftInventory->Count(Material)!=int32(Deposit) || (Deposit?!KeptOrder():!Craft->CraftRecipeId.IsNone()) ||
+            !OriginalHome())return false;
         FHitResult Hit;
         FCollisionQueryParams Q(SCENE_QUERY_STAT(PatioRails),false,Hero);
         // 两根横梁、两根立柱都必须阻挡，且不可把整个栅栏当作实墙。
@@ -510,6 +520,12 @@ struct FPatioSupply : FPatioAssist
            !LastP.Equals(Pet->GetActorLocation(),.1) || !LastH.Equals(Hero->GetActorLocation(),.1) ||
            !LastFarmer.Equals(Farmer->GetActorLocation(),.1) || !AuditSupply() || !CheckBuiltFence())
             return Finish(false,TEXT("supply-outside"));
+        if(Deposit)
+        {
+            if(FConstructionSupply::Inspect(Craft.Get()).WorkshopHint()!=TEXT("材料：委托留1 | 施工可用0") ||
+                Hero->Inventory->Count(Material) || Brush->Remaining!=22)return Finish(false,TEXT("deposit-final"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_KEPT PASS paid=4 order=1 stock=1 fiber=0 cargo=0 restored=1"));
+        }
         UE_LOG(LogTemp,Display,TEXT("CF_BENCH_EXIT PASS exited=1 followed=1 farmer=1 restored=1 travel=%.1f/%.1f"),HeroTravel,PetTravel);
         return Finish(true,TEXT("patio-walked"));
     }
@@ -684,6 +700,130 @@ struct FPatioSupply : FPatioAssist
         return Finish(true,TEXT("patio-held"));
     }
 
+    // 同一张编织单贯穿外出、存料、交付、完工和回屋读档。检查原料，不能只看配方名。
+    bool KeptOrder() const
+    {
+        return Craft->CraftRecipeId==TEXT("WeaveSupplies") && Craft->bCraftUsesLocalStock &&
+            !Craft->GetCraftHelper() && Craft->CraftWork==0 && Craft->CraftInventory->Count(Fiber)==0 &&
+            FConstructionSupply::Inspect(Craft.Get()).Reserved==int32(!TakeBack || Phase!=57);
+    }
+
+    bool GatherExtra()
+    {
+        if(FPlatformTime::Seconds()<ShotUntil)return true;
+        if(Phase==55)return Plan(FVector(390,580,40),53) || Finish(false,TEXT("refill-return"));
+        const int32 R=Move();
+        if(R<0){TraceEntrance();return Finish(false,TEXT("refill-walk"));}
+        if(!R)return true;
+        if(Phase==51)return Plan(Brush->GetActorLocation()+FVector(160,150,40),52) || Finish(false,TEXT("refill-side"));
+        if(Phase==52)
+        {
+            Face(Brush->GetActorLocation());
+            if(Hero->TraceResource()!=Brush.Get() || !Brush->CanReach(Hero,300) ||
+                Hero->Inventory->Count(Material) || Brush->Remaining!=23 || !CFInputQA::Press(Hero,EKeys::M) ||
+                !CFInputQA::Release(Hero,EKeys::M) || Hero->Inventory->Count(Material)!=1 ||
+                Brush->Remaining!=22 || !AuditSupply())return Finish(false,TEXT("refill-gather"));
+            Phase=55;Photo(TEXT("ExtraWood"),Brush->GetActorLocation());
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_EXTRA PASS brush=23->22 bag=1 held=1 stored=3"));
+            return true;
+        }
+        if(Phase==53)return Plan(FVector(268,34,40),54) || Finish(false,TEXT("refill-table"));
+        Face(TableAim());
+        if(Phase!=54 || HeroTravel<2100 || Hero->TraceFacility()!=Craft.Get() || Hero->GetDistanceTo(Craft.Get())>300 ||
+            Hero->Inventory->Count(Material)!=1 || !Hero->SaveProgress(TEXT("PatioRestock")))
+            return Finish(false,TEXT("refill-arrival"));
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_RETURN PASS bag=1 stored=3 held=1 stamina=%.3f walk=%.1f"),StandStamina,HeroTravel);
+        return Finish(true,TEXT("patio-restock"));
+    }
+
+    bool DepositExtra()
+    {
+        if(Phase==23)
+        {
+            if(LastTime-At<1 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
+            Face(TableAim());
+            if(Hero->TraceFacility()!=Craft.Get() || Hero->GetDistanceTo(Craft.Get())>300 ||
+                !CFInputQA::Press(Hero,EKeys::C) || !Hero->IsBackpackOpen() || !CFInputQA::Press(Hero,EKeys::E) ||
+                Hero->Storage->GetWorkshop()!=Craft.Get() || Hero->Storage->GetSelection()!=static_cast<int32>(Material))
+                return Finish(false,TEXT("deposit-open"));
+            // 先存一次背包里没有的纤维。失败不能推进委托、给施工架补料或拿走玩家的材料。
+            for(int32 I=0;I<static_cast<int32>(Fiber);++I)
+                if(!CFInputQA::Press(Hero,EKeys::Down))return Finish(false,TEXT("deposit-down"));
+            if(Hero->Storage->GetSelection()!=static_cast<int32>(Fiber) || !CFInputQA::Press(Hero,EKeys::Enter) ||
+                !Hero->Feedback.Contains(TEXT("仓储未改变")) || !AuditSupply())return Finish(false,TEXT("deposit-empty"));
+            for(int32 I=0;I<static_cast<int32>(Fiber);++I)
+                if(!CFInputQA::Press(Hero,EKeys::Up))return Finish(false,TEXT("deposit-up"));
+            At=LastTime;Phase=56;
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_EMPTY PASS rejected=1 held=1 stored=3 bag=1"));
+        }
+        if(Phase!=56 || Hero->Storage->GetWorkshop()!=Craft.Get() || Hero->Inventory->Count(Material)!=1 ||
+            Hero->Storage->GetSelection()!=static_cast<int32>(Material) ||
+            FConstructionSupply::Inspect(Craft.Get()).WorkshopHint()!=TEXT("材料：委托留1 | 施工可用0 | 在途0 | 需补1"))
+            return Finish(false,TEXT("deposit-before"));
+        if(Photo(TEXT("NeedOne"),TableAim()) || LastTime-At<1 || FPlatformTime::Seconds()<ShotUntil)return true;
+        if(TakeBack)
+        {
+            if(!CFInputQA::Press(Hero,EKeys::BackSpace))return Finish(false,TEXT("takeback-key"));
+            At=LastTime;Phase=57;
+            return true;
+        }
+        if(!CFInputQA::Press(Hero,EKeys::Enter) || Hero->Inventory->Count(Material) ||
+            Craft->CraftInventory->Count(Material)!=2 || !AuditSupply() || Pet->Construction->GetSite()!=Site.Get() ||
+            Pet->Cargo->Count() || Site->StorageInventory->Count(Material)!=3 ||
+            FConstructionSupply::Inspect(Craft.Get()).WorkshopHint()!=TEXT("材料：委托留1 | 施工可用1 | 在途0 | 待交料"))
+            return Finish(false,TEXT("deposit-after"));
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_DEPOSIT PASS bag=0 stock=2 held=1 available=1 stored=3 reassigned=0"));
+        Phase=19;At=LastTime;
+        return true;
+    }
+
+    // 取出预留的反向操作独立验证，不作为试玩起点。
+    bool Redeposit()
+    {
+        if(Hero->Storage->GetWorkshop()!=Craft.Get() || Hero->Storage->GetSelection()!=static_cast<int32>(Material) ||
+            !FMath::IsNearlyEqual(Pet->Stamina,StandStamina) || Pet->Cargo->Count() ||
+            Pet->Construction->GetSite()!=Site.Get() || Site->ConstructionCrateId!=CraftId ||
+            Site->ConstructionSourceKind!=FConstructionSupply::WorkshopKind || Site->StorageInventory->Count(Material)!=3 ||
+            Site->PaidMaterials || Site->ConstructionWork!=0)return Finish(false,TEXT("takeback-job"));
+        if(Phase==57)
+        {
+            if(Craft->CraftInventory->Count(Material) || Hero->Inventory->Count(Material)!=2 ||
+                FConstructionSupply::Inspect(Craft.Get()).WorkshopHint()!=TEXT("材料：委托留0（缺1） | 施工可用0 | 在途0 | 共需补2"))
+                return Finish(false,TEXT("takeback-gap"));
+            if(Photo(TEXT("TwoMissing"),TableAim()) || LastTime-At<1 || FPlatformTime::Seconds()<ShotUntil)return true;
+            if(!CFInputQA::Press(Hero,EKeys::Enter))return Finish(false,TEXT("takeback-replace"));
+            Phase=58;At=LastTime;
+            if(!KeptOrder() || !AuditSupply())return Finish(false,TEXT("takeback-stock"));
+        }
+        if(!KeptOrder() || Phase!=58 || Craft->CraftInventory->Count(Material)!=1 || Hero->Inventory->Count(Material)!=1 ||
+            FConstructionSupply::Inspect(Craft.Get()).WorkshopHint()!=TEXT("材料：委托留1 | 施工可用0 | 在途0 | 需补1"))
+            return Finish(false,TEXT("takeback-reserved"));
+        if(Photo(TEXT("OneMissing"),TableAim()) || LastTime-At<2 || FPlatformTime::Seconds()<ShotUntil)return true;
+        if(!CFInputQA::Press(Hero,EKeys::E) || Hero->Storage->IsOpen() || !Hero->SaveProgress(TEXT("PatioReheld")) ||
+            !Hero->LoadProgress(TEXT("PatioReheld")) || !Bind() || !BindSupply() || !AuditSupply() ||
+            !KeptOrder() || Pet->Construction->GetSite()!=Site.Get() || Pet->Cargo->Count() ||
+            Site->ConstructionCrateId!=CraftId || Site->StorageInventory->Count(Material)!=3 ||
+            Hero->Inventory->Count(Material)!=1 || !FMath::IsNearlyEqual(Pet->Stamina,StandStamina))
+            return Finish(false,TEXT("takeback-read"));
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_REHELD PASS gap=2->1 stored=3 order=1 bag=1 held=1 unchanged=1 restored=1"));
+        return Finish(true,TEXT("patio-reheld"));
+    }
+
+    bool CheckDeliveryPanel(int32 Cargo,int32 Waiting)
+    {
+        if(PanelClosed)return true;
+        const FString Hint=FConstructionSupply::Inspect(Craft.Get()).WorkshopHint();
+        if(Hero->Storage->GetWorkshop()!=Craft.Get() || Hero->Inventory->Count(Material))return false;
+        if(Waiting==3)return Cargo==1?Hint==TEXT("材料：委托留1 | 施工可用0 | 在途1 | 待交料"):
+            Hint==TEXT("材料：委托留1 | 施工可用1 | 在途0 | 待交料");
+        if(Waiting!=4 || Cargo || Hint!=TEXT("材料：委托留1 | 施工可用0 | 在途0 | 已交齐"))return false;
+        if(Photo(TEXT("Supplied"),TableAim()) || FPlatformTime::Seconds()<ShotUntil || Site->ConstructionWork<.7f)return true;
+        if(!CFInputQA::Press(Hero,EKeys::E) || Hero->Storage->IsOpen())return false;
+        PanelClosed=true;
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_PANEL PASS shortage=1 available=1 transit=1 delivered=4 held=1"));
+        return true;
+    }
+
     bool ContinueHeld()
     {
         if(Phase>=19 && Phase<=20)return FinishSupply();
@@ -692,11 +832,14 @@ struct FPatioSupply : FPatioAssist
             !Craft->bCraftUsesLocalStock || Craft->CraftInventory->Count(Material)!=1 || Site->StorageInventory->Count(Material)!=3 ||
             Pet->Cargo->Count() || !FMath::IsNearlyEqual(Pet->Stamina,StandStamina) || Site->ConstructionWork!=0 ||
             !Site->ConstructionStatus().Contains(TEXT("缺料等待 | 制作台可用0，委托留1")))return Finish(false,TEXT("supply-cold-wait"));
+        if(Deposit)return DepositExtra();
+        if(Refill && Phase!=23)return GatherExtra();
         if(Phase==23)
         {
             if(LastTime-At<3.5 || Photo(TEXT("ColdWait"),SiteAim()) || FPlatformTime::Seconds()<ShotUntil)return true;
             if(UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
             UE_LOG(LogTemp,Display,TEXT("CF_BENCH_WAIT PASS stored=3 reserved=1 stationary=1 seconds=%.2f"),LastTime-At);
+            if(Refill)return Plan(FVector(390,580,40),51) || Finish(false,TEXT("refill-north"));
             return Plan(FVector(268,34,40),24) || Finish(false,TEXT("supply-unlock-path"));
         }
         const int32 R=Move();
@@ -964,9 +1107,10 @@ struct FPatioSupply : FPatioAssist
         if(Crossing)return CrossAndBuild();
         if(BeginBreak)return SaveBuilderRest();
         if(ColdRest)return ResumeBuilder();
+        if(TakeBack && (Phase==57 || Phase==58))return Redeposit();
         if(RefundCheck)return CancelHeld();
         if(Faults)return SupplyRuleTick();
-        if(ResumeOrder)return Phase>=25?WalkFinishedHome():ContinueHeld();
+        if(ResumeOrder)return Phase>=25 && Phase<=40?WalkFinishedHome():ContinueHeld();
         if(Hauling)return FinishSupply();
         if(FPlatformTime::Seconds()<ShotUntil)return true;
         return Weaving?BuildFromTable():SupplyWalk();

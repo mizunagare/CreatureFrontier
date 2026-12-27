@@ -1,11 +1,13 @@
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
-    [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun
+    [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun,
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
 if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在途存档，请提供完整十段记录'}
+if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十段和第十一段携料休息'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
 $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
@@ -37,18 +39,27 @@ if($Runs.Count -eq 10){
 }
 if($RestRun){
     # 由第九段正常按 T 生成，不允许替换主线第十段或使用故障夹具。
-    $chapters+=@{Folder='PatioResting';Title='11 携料休息中，观察醒来续工'}
+    $chapters+=@{Folder='PatioResting';Title='11 携料休息中，观察醒来续工';Run=$RestRun;Parent=8;Supply='Break'}
+}
+if($RestockRuns){
+    # 缺料从第八段再下一单开始，不能接在普通建成档或携料休息档后面。
+    $chapters+=@(
+        @{Folder='PatioHeld';Title='12 工地缺一份，出门采料';Run=$RestockRuns[0];Parent=7;Supply='Reserve'},
+        @{Folder='PatioRestock';Title='13 材料在背包，给制作台补料';Run=$RestockRuns[1];Parent=11;Supply='Refill'},
+        @{Folder='PatioWalked';Title='14 栅栏已建好，保留编织委托';Run=$RestockRuns[2];Parent=12;Supply='Deposit'}
+    )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。
 $previous=$null
 for($i=0;$i -lt $chapters.Count;++$i){
-    $run=if($i -eq 10){$RestRun}else{$Runs[$i]}
-    if($i -eq 10){$previous=$chapters[8]}
+    $chapter=$chapters[$i]
+    $run=if($chapter.Run){$chapter.Run}else{$Runs[$i]}
+    if($chapter.ContainsKey('Parent')){$previous=$chapters[$chapter.Parent]}
     $dir=Join-Path $qa $run
     $rows=@(Import-Csv -LiteralPath (Join-Path $dir 'Results.csv'))
     $result=$rows[0]
     $assistMode=if($i -eq 5){'Start'}elseif($i -eq 6){'Resume'}else{''}
-    $supplyMode=if($i -eq 10){'Break'}elseif($i -ge 7){@('Gather','Weave','Carry')[$i-7]}else{''}
+    $supplyMode=if($chapter.Supply){$chapter.Supply}elseif($i -ge 7){@('Gather','Weave','Carry')[$i-7]}else{''}
     if($rows.Count -ne 1 -or $result.Pass -ne 'True' -or $result.BuildSHA256 -ne $buildHash -or !$result.BuildRoot -or
        (Resolve-Path -LiteralPath $result.BuildRoot).ProviderPath -ne $BuildRoot -or
        $result.QuickLoad -ne 'True' -or $result.Patio -ne 'True' -or $result.PatioRange -ne 'False' -or
@@ -63,7 +74,6 @@ for($i=0;$i -lt $chapters.Count;++$i){
        ($previous -and ((Resolve-Path -LiteralPath $result.Source).ProviderPath -ne (Resolve-Path -LiteralPath $previous.File).ProviderPath -or $result.SourceSHA256 -ne $previous.Hash))){
         throw '使用的不是上一阶段的原始输出'
     }
-    $chapter=$chapters[$i]
     $chapter.File=Join-Path $dir ($chapter.Folder+'-generated.sav')
     $chapter.Hash=$result.OutputSHA256
     if((Get-FrontierBuildFingerprint $chapter.File) -ne $chapter.Hash){throw '存档副本指纹不符'}

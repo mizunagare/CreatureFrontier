@@ -1,6 +1,8 @@
 #include "ConstructionSupply.h"
 #include "CraftingCatalog.h"
 #include "CompanionCargoComponent.h"
+#include "CompanionConstructionComponent.h"
+#include "CreatureCharacter.h"
 #include "EngineUtils.h"
 #include "FrontierSaveGame.h"
 #include "HomeModule.h"
@@ -10,6 +12,33 @@
 int32 FConstructionSupply::Available() const
 {
     return Inventory?FMath::Max(0,Inventory->Count(EFrontierItem::Material)-Reserved):0;
+}
+
+FString FConstructionSupply::WorkshopHint() const
+{
+    if(Kind!=WorkshopKind || !IsValid(Actor) || !Inventory)return {};
+    const int32 Stock=Available();
+    if(OrderShort<0)return TEXT("材料：委托配方不可用，暂停供料");
+    const FString Counts=OrderShort?FString::Printf(TEXT("材料：委托留%d（缺%d） | 施工可用%d"),Reserved,OrderShort,Stock):
+        FString::Printf(TEXT("材料：委托留%d | 施工可用%d"),Reserved,Stock);
+    // 只在打开制作台库存时查询。同一台可能供多个工地，台上库存只能抵扣一次。
+    bool Assigned=false;
+    int32 Transit=0,Unfilled=0;
+    for(TActorIterator<ACreatureCharacter> It(Actor->GetWorld());It;++It)
+    {
+        const auto* Site=It->Construction->GetSite();
+        if(!Site || Site->ConstructionSourceKind!=WorkshopKind || Site->ConstructionCrateId!=Id ||
+            !Site->Definition || !Site->StorageInventory)continue;
+        Assigned=true;
+        const int32 Cargo=It->CargoInventory->Count(EFrontierItem::Material);
+        Transit+=Cargo;
+        Unfilled+=FMath::Max(0,Site->Definition->MaterialCost-Site->StorageInventory->Count(EFrontierItem::Material)-Cargo);
+    }
+    if(!Assigned)return Counts;
+    FString Need=Transit || Unfilled?TEXT("待交料"):TEXT("已交齐");
+    if(Unfilled>Stock)
+        Need=OrderShort?FString::Printf(TEXT("共需补%d"),Unfilled-Stock+OrderShort):FString::Printf(TEXT("需补%d"),Unfilled-Stock);
+    return Counts+FString::Printf(TEXT(" | 在途%d | %s"),Transit,*Need);
 }
 
 FConstructionSupply FConstructionSupply::Inspect(AActor* Candidate)
@@ -25,16 +54,18 @@ FConstructionSupply FConstructionSupply::Inspect(AActor* Candidate)
     if(!Bench || !Bench->bPlayerBuilt || !Bench->PersistentId.IsValid() ||
         Bench->RequiredSpecialty!=EWorkSpecialty::Crafting || !IsValid(Bench->CraftInventory))return {};
 
-    int32 Held=0;
+    int32 Held=0,Short=0;
     if(Bench->bCraftUsesLocalStock)
     {
         const auto* Catalog=UCraftingCatalog::Load();
         const auto* Recipe=Catalog?Catalog->Find(Bench->CraftRecipeId):nullptr;
         // 即使另一种原料暂缺，也不能动用本单已经备好的材料。找不到配方时不允许出料。
         const int32 Stock=Bench->CraftInventory->Count(EFrontierItem::Material);
-        Held=Recipe?FMath::Clamp(Recipe->Inputs.FindRef(EFrontierItem::Material),0,Stock):Stock;
+        const int32 Cost=Recipe?Recipe->Inputs.FindRef(EFrontierItem::Material):Stock;
+        Held=FMath::Clamp(Cost,0,Stock);
+        Short=Recipe?Cost-Held:-1;
     }
-    return {Bench,Bench->CraftInventory.Get(),Bench->PersistentId,WorkshopKind,Held};
+    return {Bench,Bench->CraftInventory.Get(),Bench->PersistentId,WorkshopKind,Held,Short};
 }
 
 FConstructionSupply FConstructionSupply::Resolve(const AHomeModule& Site)

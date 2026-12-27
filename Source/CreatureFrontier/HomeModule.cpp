@@ -200,7 +200,8 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
             const int32 Available=Selected.Available();
             const int32 Short=FMath::Max(0,Definition->MaterialCost-StorageInventory->Count(EFrontierItem::Material)-Available);
             if(Selected.Kind==FConstructionSupply::WorkshopKind)
-                State+=Short?FString::Printf(TEXT(" | 所选台还差%d份材料"),Short):TEXT(" | 所选台备料充足");
+                State+=Selected.OrderShort<0?TEXT(" | 所选台委托配方不可用"):
+                    Short?FString::Printf(TEXT(" | 所选台还差%d份材料"),Short+Selected.OrderShort):TEXT(" | 所选台备料充足");
             else State+=Short?FString::Printf(TEXT(" | 所选箱还差%d份材料"),Short):TEXT(" | 所选箱备料充足");
             Action=High?TEXT("瞄准下层料盘按E派工"):TEXT("瞄准此处按E派工");
         }

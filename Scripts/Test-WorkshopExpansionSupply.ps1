@@ -10,7 +10,7 @@ param(
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
     [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
-    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing')][string]$PatioSupply,
+    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack')][string]$PatioSupply,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -86,6 +86,9 @@ if($PatioSupply){
         'Rules' {'异常料源、携物、重复派工、休息复原及召回取料'}
         'Reserve' {'编织后再委托一单，只送未预留的三份材料，等待时不消耗体力'}
         'Refund' {'缺料等待时取消工地，仅退回已交三份，保留制作台委托与原料'}
+        'Refill' {'缺料档保留原委托与工人，实走采一份材料回台存档'}
+        'TakeBack' {'取回委托预留后补回，核对总缺口、优先留料、施工不冒进和读回'}
+        'Deposit' {'回台档独立启动，库存存一份、原工人续工、确认预留与原屋'}
         'Wait' {'缺料等待中冷启动，走近制作台撤单，原工人自动取料完工'}
         'Break' {'制作台运料 3 份时按 T，休息存读及单选命令保护'}
         'Reassign' {'携料休息独立恢复，F召回、拒绝带货去运输站、Z取料、重新派工并读回'}
@@ -115,10 +118,13 @@ try {
         if($PatioSupply -eq 'Break'){$argsList+='-CFPatioBreak'}
         if($PatioSupply -eq 'Reassign'){$argsList+='-CFPatioReassign'}
         if($PatioSupply -in @('Rest','Reassign')){$argsList+='-CFPatioColdRest'}
-        if($PatioSupply -in @('Carry','Rules','Wait','Refund','Break','Rest','Reassign')){$argsList+='-CFPatioLoad'}
+        if($PatioSupply -in @('Carry','Rules','Wait','Refund','Break','Rest','Reassign','Refill','Deposit','TakeBack')){$argsList+='-CFPatioLoad'}
         if($PatioSupply -eq 'Rules'){$argsList+='-CFPatioSupplyRules'}
         if($PatioSupply -eq 'Reserve'){$argsList+='-CFPatioReserve'}
-        if($PatioSupply -in @('Wait','Refund')){$argsList+='-CFPatioSupplyWait'}
+        if($PatioSupply -eq 'Refill'){$argsList+='-CFPatioRefill'}
+        if($PatioSupply -in @('Deposit','TakeBack')){$argsList+='-CFPatioDeposit'}
+        if($PatioSupply -eq 'TakeBack'){$argsList+='-CFPatioTakeBack'}
+        if($PatioSupply -in @('Wait','Refund','Refill','Deposit','TakeBack')){$argsList+='-CFPatioSupplyWait'}
         if($PatioSupply -eq 'Refund'){$argsList+='-CFPatioRefund'}
     }
     if($PatioAssist){
@@ -198,6 +204,33 @@ try {
         'CF_BENCH_SOURCE PASS weave=0 carry=1 rules=0'
         'CF_BENCH_REFUND PASS cancel=1 bag=3 order=1 table=1 cargo=0 crate=0 modules=9 restored=1'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-refunded'
+    }elseif($PatioSupply -eq 'Refill'){
+        $done='PatioRestock'
+        'CF_BENCH_SOURCE PASS weave=0 carry=1 rules=0'
+        'CF_BENCH_WAIT PASS stored=3 reserved=1 stationary=1'
+        'CF_BENCH_EXTRA PASS brush=23->22 bag=1 held=1 stored=3'
+        'CF_BENCH_RETURN PASS bag=1 stored=3 held=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-restock'
+    }elseif($PatioSupply -eq 'TakeBack'){
+        $done='PatioReheld'
+        'CF_BENCH_SOURCE PASS weave=0 carry=1 rules=0'
+        'CF_BENCH_EMPTY PASS rejected=1 held=1 stored=3 bag=1'
+        'CF_BENCH_REHELD PASS gap=2->1 stored=3 order=1 bag=1 held=1 unchanged=1 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-reheld'
+    }elseif($PatioSupply -eq 'Deposit'){
+        $done='PatioWalked'
+        'CF_BENCH_SOURCE PASS weave=0 carry=1 rules=0'
+        'CF_BENCH_EMPTY PASS rejected=1 held=1 stored=3 bag=1'
+        'CF_BENCH_DEPOSIT PASS bag=0 stock=2 held=1 available=1 stored=3 reassigned=0'
+        'CF_BENCH_RELOAD PASS table=1 cargo=1 delivered=3 trips=2'
+        'CF_BENCH_DROP PASS amount=1 delivered=4'
+        'CF_BENCH_PANEL PASS shortage=1 available=1 transit=1 delivered=4 held=1'
+        'CF_BENCH_BUILT PASS modules=10 cost=4 trips=2 stock=1 crate=0 restored=1'
+        'CF_BENCH_RAILS PASS beams=2 posts=2 gap=1 restored=1'
+        'CF_BENCH_ROOM PASS entered=1 crate=0 closed=1'
+        'CF_BENCH_KEPT PASS paid=4 order=1 stock=1 fiber=0 cargo=0 restored=1'
+        'CF_BENCH_EXIT PASS exited=1 followed=1 farmer=1 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-walked'
     }elseif($PatioSupply -eq 'Wait'){
         $done='PatioWalked'
         'CF_BENCH_SOURCE PASS weave=0 carry=1 rules=0'
@@ -363,6 +396,9 @@ try {
         elseif($PatioSupply -eq 'Rules'){$scenes=@('BuilderRest')}
         elseif($PatioSupply -eq 'Reserve'){$scenes=@('Supply','EastPlan','StockReady','Dispatch','ReservedWait')}
         elseif($PatioSupply -eq 'Refund'){$scenes=@('Refunded')}
+        elseif($PatioSupply -eq 'Refill'){$scenes=@('ColdWait','ExtraWood')}
+        elseif($PatioSupply -eq 'TakeBack'){$scenes=@('NeedOne','TwoMissing','OneMissing')}
+        elseif($PatioSupply -eq 'Deposit'){$scenes=@('NeedOne','Supplied','Building','Finished','Reopened','OldRoom','Reunited')}
         elseif($PatioSupply -eq 'Wait'){$scenes=@('ColdWait','Released','Building','Finished','Reopened','OldRoom','Reunited')}
         elseif($PatioSupply -eq 'Break'){$scenes=@('Reselect')}
         elseif($PatioSupply -eq 'Reassign'){$scenes=@('RestoredRest','Protected','Unload','TakenBack')}
@@ -393,7 +429,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioHeld','PatioBuilderRest','PatioBrush','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioHeld','PatioBuilderRest','PatioBrush','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)
