@@ -4,6 +4,7 @@
 #include "NavigationPath.h"
 #include "Components/CapsuleComponent.h"
 #include "CompanionClearance.h"
+#include "CompanionConstructionComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "GameFramework/Controller.h"
@@ -65,12 +66,15 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
                         // 待复工者回休息点时，也允许绕过空圃旁静止等待的伙伴；不改变双方指派。
                         const bool EmptyFarmWait=Peer && Peer->Activity==ECreatureActivity::Work && IsValid(Peer->WorkSite) && Peer->WorkSite->RequiredSpecialty==EWorkSpecialty::Farming && !Peer->WorkSite->Crop->IsOccupied() && Peer->GetDistanceTo(Peer->WorkSite)<=220;
                         const bool ManualRest=Peer && Peer->Activity==ECreatureActivity::Rest && !Peer->bResumeWorkAfterRest;
-                        if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_PATH_BLOCKER self=%s blocker=%s emptyFarm=%d manualRest=%d"),*GetName(),*GetNameSafe(Body),EmptyFarmWait,ManualRest);
+                        // 农工用餐后可能与取料工迎面相遇。只有农工主动找侧路，避免同时向同侧绕行。
+                        const bool Builder=Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Farming &&
+                            Peer && Peer->Activity==ECreatureActivity::Work && Peer->Construction->GetSite();
+                        if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_PATH_BLOCKER self=%s blocker=%s emptyFarm=%d manualRest=%d builder=%d"),*GetName(),*GetNameSafe(Body),EmptyFarmWait,ManualRest,Builder);
                         // 制作台旁刚完成派工的主人常处于最短路上；仅为静止的本人寻找可安全走通的侧路。
                         if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
                            Tamer && Body==Tamer->GetPawn() && Body->GetVelocity().Size2D()<10)
                             BlockedStands.Add({Body,Projected.Location,Length});
-                        else if(Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
+                        else if(Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (Builder || ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
                         {BlockedStands.Add({Peer,Projected.Location,Length});}
                         break;
                     }
@@ -100,6 +104,9 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         {
             WorkDetourSite=Site;WorkDetourGoal=Detour;WorkDetourExpires=Now+6;
             if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_REST_DETOUR actor=%s blocker=%s goal=%s stand=%s"),*GetName(),*GetNameSafe(Stand.Peer),*Detour.ToString(),*Stand.Goal.ToString());
+            if(const auto* Worker=Cast<ACreatureCharacter>(Stand.Peer);Worker && Worker->Construction->GetSite() &&
+                FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))
+                UE_LOG(LogTemp,Display,TEXT("CF_FARM_CROSSING farmer=%s builder=%s from=%s via=%s"),*PersistentId.ToString(),*Worker->PersistentId.ToString(),*GetActorLocation().ToString(),*Detour.ToString());
             if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")) && Tamer && Stand.Peer==Tamer->GetPawn())
                 UE_LOG(LogTemp,Display,TEXT("CF_CRAFT_OWNER_DETOUR worker=%s goal=%s"),*PersistentId.ToString(),*Detour.ToString());
             NavigateTo(Detour,15);return;

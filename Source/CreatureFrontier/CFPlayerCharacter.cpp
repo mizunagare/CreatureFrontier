@@ -566,7 +566,7 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
     // 旧快照中的自有存活伙伴可证明已捕捉；未见过的野生快照不能证明已发现。
     for (auto* Pet : Restored)
         if (Pet->Tamer==GetController()) { RecordJournal(Pet->Definition,true); RecordAlphaResolution(Pet); }
-    Feedback = bSingleCompanionMode ? TEXT("读档成功，请按L重选伙伴或按K指挥全队；此前不执行命令") : TEXT("读档成功，当前指挥全队；L 选择单个伙伴");
+    Feedback = bSingleCompanionMode ? TEXT("读档成功，指令暂停 | L重选伙伴 | K全队") : TEXT("读档成功，当前指挥全队；L 选择单个伙伴");
     return true;
 }
 
@@ -687,14 +687,29 @@ void ACFPlayerCharacter::CommandWork()
     FHitResult Hit; FCollisionQueryParams Params(SCENE_QUERY_STAT(FieldOrder),false,this);
     const FVector Start=FirstPersonCamera->GetComponentLocation();
     GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,Params);
+    // 别让一次普通派工中断在途施工。资源搬运和工地都使用同一份携物库存。
+    int32 KeptBuilders=0;
+    auto KeepLoadedBuilder=[&KeptBuilders](ACreatureCharacter* Pet)
+    {
+        if(!Pet->Construction->GetSite() || !Pet->Cargo->Count())return false;
+        ++KeptBuilders;
+        return true;
+    };
+    auto ReportKept=[this,&KeptBuilders](int32 Assigned)
+    {
+        Feedback=Assigned?FString::Printf(TEXT("已派工%d位 | %d位携料，保留施工"),Assigned,KeptBuilders):
+            TEXT("未改派：伙伴正在携料，保留施工");
+        Feedback+=TEXT("\n改派：L单选，F召回，Z取料");
+    };
     if(auto* Node=Cast<AResourceNode>(Hit.GetActor()))
     {
         auto* Crate=GetDeliveryCrate(); auto* Workshop=GetDeliveryWorkshop();
         if(bDeliverySelection && !Crate && !Workshop) { Feedback=TEXT("所选收货目标已失效，按V清除或重选"); return; }
         int32 Assigned=0;
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
-            if(IsCommandTarget(*It) && (!bDeliverySelection || It->CarriedFood==0) && It->AssignFieldResource(Node))
+            if(IsCommandTarget(*It) && !KeepLoadedBuilder(*It) && (!bDeliverySelection || It->CarriedFood==0) && It->AssignFieldResource(Node))
             { if(bDeliverySelection) {if(Crate)It->Cargo->Assign(Crate,this);else It->Cargo->AssignWorkshop(Workshop,this);} ++Assigned; }
+        if(KeptBuilders){ReportKept(Assigned);return;}
         Feedback=FString::Printf(TEXT("已为%d位伙伴指派野外资源 | %s | F 取消"),Assigned,bDeliverySelection?(Crate?TEXT("运到所选储物箱"):TEXT("运到制作设施库存")):TEXT("直接放入玩家背包"));
         return;
     }
@@ -718,10 +733,27 @@ void ACFPlayerCharacter::CommandWork()
     if (!Site) { Feedback = TEXT("请靠近工作设施8米内"); return; }
     if (Site->GetCraftHelper())
     { Feedback=TEXT("此台正在帮工，先撤单或用F召回帮工伙伴"); return; }
-    int32 Count = 0;
+    int32 Count=0,NeedsUnload=0;
     for (TActorIterator<ACreatureCharacter> It(GetWorld()); It; ++It)
-        if (IsCommandTarget(*It) && It->Health > 0.0f)
-        { It->CancelFieldResource(); It->WorkSite = Site; It->SetActivity(ECreatureActivity::Work); ++Count; }
+    {
+        if(!IsCommandTarget(*It) || It->Health<=0 || KeepLoadedBuilder(*It))continue;
+        // 运输站不接收资源包。召回后仍携货的伙伴也不能进入只会原地等待的运输状态。
+        if(Site->RequiredSpecialty==EWorkSpecialty::Transport && It->Cargo->Count()>0){++NeedsUnload;continue;}
+        It->CancelFieldResource(); It->WorkSite = Site; It->SetActivity(ECreatureActivity::Work); ++Count;
+    }
+    if(KeptBuilders && NeedsUnload)
+    {
+        Feedback=FString::Printf(TEXT("已派%d位 | 携料施工%d位 | 携货%d位\n后两类未改派，L单选后F召回、Z取料"),Count,KeptBuilders,NeedsUnload);
+        return;
+    }
+    if(KeptBuilders){ReportKept(Count);return;}
+    if(NeedsUnload)
+    {
+        Feedback=Count?FString::Printf(TEXT("已派工%d位 | %d位携货伙伴未改派"),Count,NeedsUnload):
+            TEXT("未改派：运输站不接收资源包");
+        Feedback+=TEXT("\n瞄准伙伴按Z取回资源，再派运输");
+        return;
+    }
     Feedback = FString::Printf(TEXT("已指派%d位伙伴：%s（%s）\n专长匹配时工作更快"),Count,
         *FrontierChinese::Specialty(Site->RequiredSpecialty),AimedFacility?TEXT("瞄准设施"):TEXT("就近设施"));
 }

@@ -45,7 +45,7 @@ bool ACFPlayerCharacter::SelectCompanion(ACreatureCharacter* Pet)
     if (GetWorld()->LineTraceSingleByChannel(Hit,FirstPersonCamera->GetComponentLocation(),Pet->GetActorLocation(),ECC_Visibility,Params) && Hit.GetActor() != Pet)
     { Feedback = TEXT("障碍物阻挡了伙伴选择"); return false; }
     SelectedCompanion = Pet; bSingleCompanionMode = true;
-    Feedback = Pet->GetCreatureName()+TEXT("已选择。F/E/T/Q和G技能仅指挥它；瞄准农圃按G照料；K恢复全队指挥");
+    Feedback = TEXT("仅指挥：")+Pet->GetCreatureName()+TEXT(" | K全队\nF/E/T/Q/G单选 | 瞄准农圃G照料");
     return true;
 }
 

@@ -1,8 +1,10 @@
 # 幻兽边境
 
-当前试玩：**伙伴从制作台取建材，送到工地建成东栅栏**。打开 `F:\CreatureFrontierBuilds\WorkshopDelivery\PatioDemo` 的「09 伙伴正运建材」，进入地图按 **F9 → 回车 → Esc**，先别按 F5。看烬尾兽送完 3＋1 份材料，再等黄色施工架变成木栅栏。想自己动手可从 08 开始，10 直接看完工的院子。普通新游戏用同级 `Windows\CreatureFrontier.exe`。建议单独运行；并行测试时有一次引擎退出断言。详见[十段试玩、选料源和验收记录](Docs/WORKSHOP_CONSTRUCTION.md)。
+最新试玩：**带料休息后继续搭栅栏**。在 `F:\CreatureFrontierBuilds\WorkshopResume\PatioDemo` 双击「11 携料休息中，观察醒来续工」，进入地图按 **F9 → 回车 → Esc**，不要先按 F5。原地等约 7 秒，烬尾兽醒来送完 3＋1 份材料，再施工约 6 秒。想换岗则用 L 选它、F 召回、Z 取回材料，再对运输站按 E。农工遇到停步的施工伙伴可主动绕行。01～10 为同包主线，11 从 09 分出；[操作与验收证据](Docs/WORKSHOP_CONSTRUCTION.md)。
 
-上版试玩：**运输伙伴帮一单，再回原站送种**。在 `F:\CreatureFrontierBuilds\WorkshopRelief\PatioDemo` 双击「06 临时帮工中，观察自动返岗」，进入地图按 F9 → 回车 → Esc，再看橙色伙伴完成制种、给原农工送种。先读档再按 F5，避免覆盖这份演示副本。想自己派工从 05 开始：L 单选空闲运输伙伴，备齐自建制作台的委托材料，瞄准台面按 Shift+E。普通 E 仍为常规派工。详见[七段入口、操作与验收边界](Docs/CRAFT_RELIEF.md)。同级 `Windows\CreatureFrontier.exe` 可开普通新游戏。
+旧版供料试玩：**伙伴从制作台取建材，送到工地建成东栅栏**。打开 `F:\CreatureFrontierBuilds\WorkshopDelivery\PatioDemo` 的「09 伙伴正运建材」，进入地图按 **F9 → 回车 → Esc**，先别按 F5。看烬尾兽送完 3＋1 份材料，再等黄色施工架变成木栅栏。想自己动手可从 08 开始，10 直接看完工的院子。普通新游戏用同级 `Windows\CreatureFrontier.exe`。建议单独运行；并行测试时有一次引擎退出断言。详见[十段试玩、选料源和验收记录](Docs/WORKSHOP_CONSTRUCTION.md)。
+
+旧版帮工试玩：**运输伙伴帮一单，再回原站送种**。在 `F:\CreatureFrontierBuilds\WorkshopRelief\PatioDemo` 双击「06 临时帮工中，观察自动返岗」，进入地图按 F9 → 回车 → Esc，再看橙色伙伴完成制种、给原农工送种。先读档再按 F5，避免覆盖这份演示副本。想自己派工从 05 开始：L 单选空闲运输伙伴，备齐自建制作台的委托材料，瞄准台面按 Shift+E。普通 E 仍为常规派工。详见[七段入口、操作与验收边界](Docs/CRAFT_RELIEF.md)。同级 `Windows\CreatureFrontier.exe` 可开普通新游戏。
 
 ## 伙伴建造侧院（2026-12-26）
 

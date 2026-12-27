@@ -4,10 +4,13 @@ struct FPatioSupply : FPatioAssist
 {
     bool BrushFixture=false, Weaving=false, Hauling=false, Faults=false, Ready=false, Worked=false;
     bool ReserveOrder=false,ResumeOrder=false,OrderPlaced=false,RefundCheck=false;
+    bool BeginBreak=false, ColdRest=false, Reassign=false, Woke=false;
     float StandStamina=0;
     TWeakObjectPtr<AHomeModule> Site;
     int32 StartingXP=0,Loads=0,LastCarry=0,LastDelivery=0;
-    double StartWalk=0;
+    double StartWalk=0,StillSince=-1;
+    bool CrossingSaved=false, Crossing=false, BackAtFarm=false;
+    FVector FarmerOrigin=FVector::ZeroVector;
     static FTransform TargetFence(){return FTransform(FRotator(0,90,0),FVector(200,0,-30));}
     static FVector TableAim(){return FVector(0,0,30);}
     static FVector SiteAim(){return FVector(200,0,60);}
@@ -25,6 +28,10 @@ struct FPatioSupply : FPatioAssist
 
     bool InitSupply()
     {
+        Crossing=FParse::Param(FCommandLine::Get(),TEXT("CFPatioCrossing"));
+        Reassign=FParse::Param(FCommandLine::Get(),TEXT("CFPatioReassign"));
+        BeginBreak=FParse::Param(FCommandLine::Get(),TEXT("CFPatioBreak"));
+        ColdRest=FParse::Param(FCommandLine::Get(),TEXT("CFPatioColdRest"));
         BrushFixture=FParse::Param(FCommandLine::Get(),TEXT("CFPatioBrush"));
         Weaving=FParse::Param(FCommandLine::Get(),TEXT("CFPatioWeaving"));
         Hauling=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLoad"));
@@ -49,7 +56,7 @@ struct FPatioSupply : FPatioAssist
         PreviousHarvest=Farmer->Experience-44;
         InTransit=true;
         if(InitialBrush<2 || InitialReed<3 || Pet->CarriedSeeds || (!BrushFixture && Pet->CarriedFood) ||
-            Craft->CraftInventory->Count(Material)!=(Hauling || Weaving?1:0) ||
+            Craft->CraftInventory->Count(Material)!=(Crossing?4:Hauling || Weaving?1:0) ||
             Craft->CraftInventory->Count(Fiber)!=(Weaving?2:0))
             return Finish(false,TEXT("supply-stock"));
         if(Hauling || Weaving)
@@ -65,11 +72,24 @@ struct FPatioSupply : FPatioAssist
                 Site->ConstructionCrateId!=CraftId || Site->ConstructionSourceKind!=FConstructionSupply::WorkshopKind ||
                 Site->StorageInventory->Count(Material)!=(ResumeOrder?3:0) || Site->ConstructionWork!=0 || Pet->WorkSite ||
                 Pet->Construction->GetSite()!=Site.Get() || Worker->ConstructionModuleId!=SupplySiteId ||
-                Pet->Cargo->Count()!=(ResumeOrder?0:3) || Pet->Activity!=ECreatureActivity::Work ||
+                Pet->Cargo->Count()!=((ResumeOrder || Crossing)?0:3) ||
+                (ColdRest?(Pet->Activity!=ECreatureActivity::Rest || !Pet->bResumeWorkAfterRest):
+                    (Pet->Activity!=ECreatureActivity::Work || Pet->bResumeWorkAfterRest)) ||
                 (ResumeOrder?Craft->CraftRecipeId!=TEXT("WeaveSupplies"):!Craft->CraftRecipeId.IsNone()) ||
                 Pet->GetCraftReturnPost())return Finish(false,TEXT("supply-carry-restore"));
-            LastCarry=ResumeOrder?0:3;LastDelivery=ResumeOrder?3:0;Loads=1;Phase=ResumeOrder?23:19;
+            LastCarry=ResumeOrder?0:3;LastDelivery=ResumeOrder?3:0;Loads=1;Phase=ColdRest?41:ResumeOrder?23:19;
             StandStamina=Pet->Stamina;
+            if(Crossing)
+            {
+                FarmerOrigin=LastFarmer;
+                const auto* SavedFarmer=Source->Creatures.FindByPredicate([this](const auto& R){return R.Id==FarmerId;});
+                if(!SavedFarmer || !SavedFarmer->Transform.GetLocation().Equals(LastFarmer,.1) ||
+                    Pet->GetDistanceTo(Farmer.Get())>80 || Farmer->GetDistanceTo(Farm.Get())<=300 ||
+                    Pet->GetDistanceTo(Craft.Get())<=500 || Worker->Stamina<30 || PreviousStock!=1)
+                    return Finish(false,TEXT("crossing-pose"));
+                Loads=LastCarry=0;Phase=50;
+                UE_LOG(LogTemp,Display,TEXT("CF_CROSSING_START PASS table=4 trough=1 worker=%s farmer=%s"),*LastP.ToString(),*LastFarmer.ToString());
+            }
         }
         else if(Weaving)
         {
@@ -352,7 +372,21 @@ struct FPatioSupply : FPatioAssist
         {
             if(LastTime-At>65 || Pet->Construction->GetSite()!=Site.Get() || Site->StorageInventory->Count(Material))
                 return Finish(false,TEXT("supply-first-run"));
-            if(!Pet->Cargo->Count())return true;
+            if(!Pet->Cargo->Count())
+            {
+                // 两位工人迎面堵住时保留现场。诊断存档本身不是成功证据，仍须满足原取料与时限。
+                if(VelocityP.Size2D()>5 || VelocityFarmer.Size2D()>5 || Pet->GetDistanceTo(Farmer.Get())>130 ||
+                    Farmer->GetDistanceTo(Farm.Get())<=220 || Pet->Activity!=ECreatureActivity::Work)StillSince=-1;
+                else if(StillSince<0)StillSince=LastTime;
+                else if(!CrossingSaved && LastTime-StillSince>2)
+                {
+                    if(!Hero->SaveProgress(TEXT("PatioBlockedCrossing")))return Finish(false,TEXT("crossing-snapshot"));
+                    CrossingSaved=true;
+                    UE_LOG(LogTemp,Display,TEXT("CF_BENCH_CROSSING stopped=%.2f worker=%s farmer=%s distance=%.2f stamina=%.2f"),
+                        LastTime-StillSince,*LastP.ToString(),*LastFarmer.ToString(),Pet->GetDistanceTo(Farmer.Get()),Pet->Stamina);
+                }
+                return true;
+            }
             if(Pet->Cargo->Count()!=3 || Craft->CraftInventory->Count(Material)!=1 || PetTravel-StartWalk<500 ||
                 Pet->GetDistanceTo(Craft.Get())>221 || !Site->ConstructionStatus().Contains(TEXT("伙伴携料3 | 制作台可用1")) ||
                 !Hero->SaveProgress(TEXT("PatioSupplyLoad")))return Finish(false,TEXT("supply-first-load"));
@@ -710,6 +744,211 @@ struct FPatioSupply : FPatioAssist
         return Finish(true,TEXT("patio-refunded"));
     }
 
+    // 使用正常第九段存档读取携物者；新存档应能在完全独立的进程继续，不能只核对字段。
+    bool SaveBuilderRest()
+    {
+        if(Phase==19)
+        {
+            if(!ChooseWorker())return Finish(false,TEXT("supply-break-select"));
+            // 没有瞄准可交互对象时，E 的就近派工也不能把有货工人从工地摘走。
+            Face(Hero->GetActorLocation()+FVector(60,0,700));
+            if(Hero->TraceFacility() || AHomeModule::TraceConstruction(Hero) || !CFInputQA::Press(Hero,EKeys::E) ||
+                !Hero->Feedback.Contains(TEXT("携料")) || Pet->Construction->GetSite()!=Site.Get() ||
+                Pet->Activity!=ECreatureActivity::Work || Pet->Cargo->Count()!=3 || Pet->WorkSite)
+                return Finish(false,TEXT("supply-fallback"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_NEAREST PASS work=1 cargo=3 unchanged=1"));
+            if(!CFInputQA::Press(Hero,EKeys::T) || Pet->Activity!=ECreatureActivity::Rest ||
+                !Pet->bResumeWorkAfterRest || !Site->ConstructionStatus().Contains(TEXT("伙伴休息中")) ||
+                !Hero->SaveProgress(TEXT("PatioResting")) || !Hero->LoadProgress(TEXT("PatioResting")) ||
+                !Bind() || !BindSupply() || !Hero->Feedback.Contains(TEXT("指令暂停")) || !Hero->Feedback.Contains(TEXT("K全队")) ||
+                Hero->IsCommandTarget(Pet.Get()) || Hero->IsCommandTarget(Farmer.Get()) ||
+                Pet->Activity!=ECreatureActivity::Rest || !Pet->bResumeWorkAfterRest || Pet->Construction->GetSite()!=Site.Get() ||
+                Site->ConstructionCrateId!=CraftId || Pet->Cargo->Count()!=3 || !AuditSupply())
+                return Finish(false,TEXT("supply-rest-save"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_BREAK PASS cargo=3 delivered=0 table=1 selected=0 stamina=%.3f"),Pet->Stamina);
+            Phase=40;At=LastTime;
+            Photo(TEXT("Reselect"),SiteAim());return true;
+        }
+        if(LastTime-At<.5 || FPlatformTime::Seconds()<ShotUntil)return true;
+        if(Pet->Stamina<=StandStamina || Pet->Activity!=ECreatureActivity::Rest ||
+            !CFInputQA::Press(Hero,EKeys::F) || Pet->Construction->GetSite()!=Site.Get() || Farmer->WorkSite!=Farm.Get())
+            return Finish(false,TEXT("supply-rest-scope"));
+        return Finish(true,TEXT("patio-resting"));
+    }
+
+    // 另一路由玩家明确召回，仍有施工物资时不得把伙伴派去空等，交回材料后可以正常返岗。
+    bool ChangeBuilderJob()
+    {
+        const FVector Aim=Post->GetActorLocation()+FVector(0,0,25);
+        if(Phase==44)
+        {
+            if(FPlatformTime::Seconds()<ShotUntil)return true;
+            if(!CFInputQA::Press(Hero,EKeys::F) || Pet->Construction->GetSite() || Pet->WorkSite ||
+                Pet->Activity!=ECreatureActivity::Follow || Pet->bResumeWorkAfterRest ||
+                Site->ConstructionCrateId.IsValid() || Site->ConstructionSourceKind || Pet->Cargo->Count()!=3)
+                return Finish(false,TEXT("supply-explicit-recall"));
+            Face(Aim);
+            if(!Hero->SaveProgress(TEXT("RecalledMaterial")) || Hero->TraceFacility()!=Post.Get() ||
+                !CFInputQA::Press(Hero,EKeys::E) || Pet->WorkSite ||
+                Pet->Activity!=ECreatureActivity::Follow || !Hero->Feedback.Contains(TEXT("按Z取回")))return Finish(false,TEXT("supply-unload-first"));
+            Photo(TEXT("Unload"),Aim);Phase=47;At=LastTime;
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_UNLOAD PASS transport=0 follow=1 cargo=3 detached=1"));
+            return true;
+        }
+        if(LastTime-At>40 || !Site.IsValid() || Site->ConstructionCrateId.IsValid() ||
+            Pet->Construction->GetSite() || !Site->bUnderConstruction || Site->StorageInventory->Count(Material) ||
+            Craft->CraftInventory->Count(Material)!=1)return Finish(false,TEXT("supply-reassign-state"));
+        if(Phase==47)
+        {
+            if(FPlatformTime::Seconds()<ShotUntil)return true;
+            if(Pet->Cargo->Count()!=3 || Pet->Activity!=ECreatureActivity::Follow)return Finish(false,TEXT("supply-recall-cargo"));
+            Face(Pet->GetActorLocation());
+            if(Hero->TraceCreature()!=Pet.Get() || Hero->GetDistanceTo(Pet.Get())>560)return true;
+            if(!CFInputQA::Press(Hero,EKeys::Z) || Pet->Cargo->Count() || Hero->Inventory->Count(Material)!=3 ||
+                !AuditSupply() || PetTravel<250)return Finish(false,TEXT("supply-unloaded"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_GIVE PASS bag=3 table=1 cargo=0 walked=%.2f"),PetTravel);
+            Phase=48;At=LastTime;Photo(TEXT("TakenBack"),Pet->GetActorLocation());return true;
+        }
+        if(Phase==48)
+        {
+            if(FPlatformTime::Seconds()<ShotUntil)return true;
+            Face(Aim);
+            if(Hero->TraceFacility()!=Post.Get() || !CFInputQA::Press(Hero,EKeys::E) ||
+                Pet->WorkSite!=Post.Get() || Pet->Activity!=ECreatureActivity::Work || Pet->Cargo->Count())
+                return Finish(false,TEXT("supply-return-order"));
+            Phase=49;At=LastTime;StartWalk=PetTravel;return true;
+        }
+        if(!Pet->IsWaitingAtTransport())return true;
+        if(PetTravel-StartWalk<200 || Pet->WorkSite!=Post.Get() || Pet->Cargo->Count() ||
+            Hero->Inventory->Count(Material)!=3 || !Hero->SaveProgress(TEXT("PatioReassigned")) ||
+            !Hero->LoadProgress(TEXT("PatioReassigned")) || !Bind() || !BindSupply() || !AuditSupply() ||
+            !Pet->IsWaitingAtTransport() || Pet->WorkSite!=Post.Get() || Pet->Construction->GetSite() ||
+            Site->ConstructionCrateId.IsValid() || Site->ConstructionSourceKind || !Site->bUnderConstruction ||
+            Site->StorageInventory->Count(Material) || Hero->Inventory->Count(Material)!=3 ||
+            Craft->CraftInventory->Count(Material)!=1 || Farmer->WorkSite!=Farm.Get())
+            return Finish(false,TEXT("supply-return-save"));
+        UE_LOG(LogTemp,Display,TEXT("CF_BENCH_REASSIGNED PASS transport=1 cargo=0 bag=3 table=1 frame=1 stored=0 restored=1 walk=%.1f"),
+            PetTravel-StartWalk);
+        return Finish(true,TEXT("patio-reassigned"));
+    }
+
+    bool ResumeBuilder()
+    {
+        if(Reassign && Phase>=44)return ChangeBuilderJob();
+        if(Phase==19 || Phase==20)return FinishSupply();
+        if(LastTime-At>45 || !Site.IsValid() || !Site->bUnderConstruction ||
+            Pet->Construction->GetSite()!=Site.Get() || Site->ConstructionCrateId!=CraftId ||
+            Site->ConstructionSourceKind!=FConstructionSupply::WorkshopKind || Pet->WorkSite)
+            return Finish(false,TEXT("supply-rest-kept"));
+        // 休息与玩家步行各有自己的时钟。逐帧核对休息，在首次转回工作时取证；
+        // 不能等玩家走完后才用运料途中的位置和已消耗的体力推断醒来状态。
+        if(!Woke)
+        {
+            if(Site->StorageInventory->Count(Material) || Site->ConstructionWork!=0 || Pet->Cargo->Count()!=3 ||
+                Craft->CraftInventory->Count(Material)!=1 || PetTravel>40)return Finish(false,TEXT("supply-sleep-cargo"));
+            if(Pet->Activity==ECreatureActivity::Rest)
+            {
+                if(!Pet->bResumeWorkAfterRest || Pet->Stamina<StandStamina || Pet->Stamina>=80)
+                    return Finish(false,TEXT("supply-sleep-state"));
+            }
+            else
+            {
+                if(Phase<44 || Reassign || Pet->Activity!=ECreatureActivity::Work || Pet->bResumeWorkAfterRest ||
+                    Pet->Stamina<80 || Pet->Nutrition<20 || LastTime-At<4 || LastTime-At+.1<(80-StandStamina)/4)
+                    return Finish(false,TEXT("supply-rest-wake"));
+                Woke=true;
+                UE_LOG(LogTemp,Display,TEXT("CF_BENCH_WAKE PASS resumed=1 cargo=3 stamina=%.2f elapsed=%.2f walk=%.1f/%.1f phase=%d"),
+                    Pet->Stamina,LastTime-At,HeroTravel,PetTravel,Phase);
+            }
+        }
+        if(Phase==41)
+        {
+            if(LastTime-At<1 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
+            if(Pet->Activity!=ECreatureActivity::Rest || !Pet->bResumeWorkAfterRest ||
+                Pet->Stamina<=StandStamina || !ChooseWorker())return Finish(false,TEXT("supply-rest-resume"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_SLEEP PASS cargo=3 stock=1 stamina=%.3f->%.3f"),StandStamina,Pet->Stamina);
+            Photo(TEXT("RestoredRest"),SiteAim());Phase=42;return true;
+        }
+        if(Phase==42)
+        {
+            if(FPlatformTime::Seconds()<ShotUntil)return true;
+            return Plan(FVector(270,-860,40),43) || Finish(false,TEXT("supply-rest-post-path"));
+        }
+        if(Phase==43)
+        {
+            const int32 R=Move();
+            if(R<0)return Finish(false,TEXT("supply-rest-post-route"));
+            if(!R)return true;
+            // 在原站一侧回头看废料堆。与正式派工使用同样的八米视线，不能误触就近设施。
+            Face(Supply->GetActorLocation());
+            FHitResult Hit;
+            const auto Eye=Hero->FirstPersonCamera->GetComponentLocation();
+            FCollisionQueryParams Params(SCENE_QUERY_STAT(BuilderResourceOrder),false,Hero);
+            World->LineTraceSingleByChannel(Hit,Eye,Eye+Hero->FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,Params);
+            if(Hit.GetActor()!=Supply.Get() || !CFInputQA::Press(Hero,EKeys::E) ||
+                !Hero->Feedback.Contains(TEXT("携料")) || Pet->GetFieldResource() || Pet->Cargo->HasOrder() ||
+                Pet->Activity!=ECreatureActivity::Rest || !Pet->bResumeWorkAfterRest ||
+                Pet->Construction->GetSite()!=Site.Get() || Pet->Cargo->Count()!=3 || Supply->Remaining!=4)
+                return Finish(false,TEXT("supply-resource-redirect"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_FIELD PASS supply=4 cargo=3 rest=1 unchanged=1"));
+            const FVector Aim=Post->GetActorLocation()+FVector(0,0,25);
+            Face(Aim);
+            if(HeroTravel<800 || Hero->TraceFacility()!=Post.Get() || !Hero->IsCommandTarget(Pet.Get()) ||
+                Hero->IsCommandTarget(Farmer.Get()) || Pet->Activity!=ECreatureActivity::Rest ||
+                !CFInputQA::Press(Hero,EKeys::E))return Finish(false,TEXT("supply-rest-post-aim"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_REDIRECT builder=%d post=%d rest=%d resume=%d cargo=%d walk=%.1f feedback=%s"),
+                Pet->Construction->GetSite()==Site.Get(),Pet->WorkSite==Post.Get(),Pet->Activity==ECreatureActivity::Rest,
+                Pet->bResumeWorkAfterRest,Pet->Cargo->Count(),HeroTravel,*Hero->Feedback);
+            if(Pet->Construction->GetSite()!=Site.Get() || Pet->WorkSite || !Pet->bResumeWorkAfterRest ||
+                Pet->Activity!=ECreatureActivity::Rest || Pet->Cargo->Count()!=3 || Site->ConstructionCrateId!=CraftId ||
+                !Hero->Feedback.Contains(TEXT("携料")))return Finish(false,TEXT("supply-loaded-redirect"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_REDIRECT PASS guard=1 rest=1 cargo=3 farmer=1"));
+            Phase=44;Photo(TEXT("Protected"),Aim);return true;
+        }
+        if(Phase==44)
+        {
+            if(FPlatformTime::Seconds()<ShotUntil)return true;
+            // 用正常移动速度走回工地，不能为了等截图暂停伙伴的休息或恢复。
+            return (Plan(Observer(),45) && CFInputQA::Release(Hero,EKeys::LeftShift)) ||
+                Finish(false,TEXT("supply-rest-home-path"));
+        }
+        if(Phase==45)
+        {
+            const int32 R=Move();
+            if(R<0)return Finish(false,TEXT("supply-rest-home-route"));
+            // 即使玩家仍在返回途中，也不能漏掉第一次交料。
+            if(!R)return !Woke || FinishSupply();
+            if(HeroTravel<1600)return Finish(false,TEXT("supply-rest-walk"));
+            UE_LOG(LogTemp,Display,TEXT("CF_BENCH_TRIP PASS home=1 walked=%.1f awake=%d cargo=%d worker=%.1f"),
+                HeroTravel,Woke,Pet->Cargo->Count(),PetTravel);
+            Face(SiteAim());Phase=46;
+        }
+        if(!Woke)return true;
+        Phase=19;At=LastTime;return FinishSupply();
+    }
+
+    // 直接读取双方顶住时的真实现场，单独检查各自到岗，不靠前一段已走过的路程。
+    bool CrossAndBuild()
+    {
+        if(!BackAtFarm && Farmer->GetDistanceTo(Farm.Get())<=220 && FVector::Dist2D(LastFarmer,FarmerOrigin)>180)
+        {
+            BackAtFarm=true;
+            UE_LOG(LogTemp,Display,TEXT("CF_CROSSING_FARM PASS distance=%.2f moved=%.2f"),Farmer->GetDistanceTo(Farm.Get()),FVector::Dist2D(LastFarmer,FarmerOrigin));
+        }
+        if(Phase==50)
+        {
+            if(LastTime-At>65 || Pet->Construction->GetSite()!=Site.Get() || Site->StorageInventory->Count(Material) ||
+                Site->ConstructionWork!=0 || Site->ConstructionCrateId!=CraftId)return Finish(false,TEXT("crossing-first-run"));
+            if(!Pet->Cargo->Count())return true;
+            if(Pet->Cargo->Count()!=3 || Craft->CraftInventory->Count(Material)!=1 || Pet->GetDistanceTo(Craft.Get())>221 ||
+                PetTravel<450)return Finish(false,TEXT("crossing-take"));
+            UE_LOG(LogTemp,Display,TEXT("CF_CROSSING_LOAD PASS cargo=3 table=1 walk=%.1f elapsed=%.2f"),PetTravel,LastTime-At);
+            Loads=1;LastCarry=3;Phase=19;At=LastTime;
+        }
+        if(Phase==20 && (!BackAtFarm || Farmer->GetDistanceTo(Farm.Get())>220))return Finish(false,TEXT("crossing-farm"));
+        return FinishSupply();
+    }
+
     bool TickSupply()
     {
         if(!CheckMovement())return false;
@@ -722,6 +961,9 @@ struct FPatioSupply : FPatioAssist
             return Finish(false,TEXT("supply-totals"));
         }
         if(LastTime>=NextStockTrace){NextStockTrace=LastTime+4;TraceProduction();}
+        if(Crossing)return CrossAndBuild();
+        if(BeginBreak)return SaveBuilderRest();
+        if(ColdRest)return ResumeBuilder();
         if(RefundCheck)return CancelHeld();
         if(Faults)return SupplyRuleTick();
         if(ResumeOrder)return Phase>=25?WalkFinishedHome():ContinueHeld();

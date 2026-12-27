@@ -1,9 +1,11 @@
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
-    [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs
+    [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
+    [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
+if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在途存档，请提供完整十段记录'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
 $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
@@ -33,14 +35,20 @@ if($Runs.Count -eq 10){
         @{Folder='PatioBuilt';Title='10 东栅栏已建成，自由探索家园'}
     )
 }
+if($RestRun){
+    # 由第九段正常按 T 生成，不允许替换主线第十段或使用故障夹具。
+    $chapters+=@{Folder='PatioResting';Title='11 携料休息中，观察醒来续工'}
+}
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。
 $previous=$null
 for($i=0;$i -lt $chapters.Count;++$i){
-    $dir=Join-Path $qa $Runs[$i]
+    $run=if($i -eq 10){$RestRun}else{$Runs[$i]}
+    if($i -eq 10){$previous=$chapters[8]}
+    $dir=Join-Path $qa $run
     $rows=@(Import-Csv -LiteralPath (Join-Path $dir 'Results.csv'))
     $result=$rows[0]
     $assistMode=if($i -eq 5){'Start'}elseif($i -eq 6){'Resume'}else{''}
-    $supplyMode=if($i -ge 7){@('Gather','Weave','Carry')[$i-7]}else{''}
+    $supplyMode=if($i -eq 10){'Break'}elseif($i -ge 7){@('Gather','Weave','Carry')[$i-7]}else{''}
     if($rows.Count -ne 1 -or $result.Pass -ne 'True' -or $result.BuildSHA256 -ne $buildHash -or !$result.BuildRoot -or
        (Resolve-Path -LiteralPath $result.BuildRoot).ProviderPath -ne $BuildRoot -or
        $result.QuickLoad -ne 'True' -or $result.Patio -ne 'True' -or $result.PatioRange -ne 'False' -or
@@ -49,7 +57,7 @@ for($i=0;$i -lt $chapters.Count;++$i){
        $result.MealReturn -eq 'True' -or
        $result.PatioProduce -ne ($i -gt 0 -and $i -lt 5).ToString() -or $result.PatioWorking -ne ($i -eq 2).ToString() -or
        $result.PatioSeeds -ne ($i -eq 3).ToString() -or $result.PatioHarvest -ne ($i -eq 4).ToString()){
-        throw ('构建或阶段不符：'+$Runs[$i])
+        throw ('构建或阶段不符：'+$run)
     }
     if((Get-FrontierBuildFingerprint $result.Source) -ne $result.SourceSHA256 -or
        ($previous -and ((Resolve-Path -LiteralPath $result.Source).ProviderPath -ne (Resolve-Path -LiteralPath $previous.File).ProviderPath -or $result.SourceSHA256 -ne $previous.Hash))){
