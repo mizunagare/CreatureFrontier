@@ -1064,11 +1064,12 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioPickupScenario.inl"
 #include "PatioPickupChecks.inl"
 #include "PatioPassageScenario.inl"
+#include "PatioLatchScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioPassage>();
+    auto S=MakeShared<FPatioLatch>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
@@ -1089,6 +1090,12 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
     if (!S->Start()) return;
     if(S->NorthPassage)
     {
+        if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioLatch")))
+        {
+            if(!S->StartLatch())return;
+            FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickLatch();}));
+            return;
+        }
         if(!S->StartPassage())return;
         FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickPassage();}));
         return;

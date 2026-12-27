@@ -32,6 +32,10 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
     WorkDetourSite.Reset();
     // 设施中心不是站立点；限制垂直投影，避免选择同一水平位置上方的屋顶。
     bool Found=false,CharacterBlocked=false;FVector Best=FVector::ZeroVector;double BestLength=DBL_MAX;
+    // 撤单后仍以原制作台为休息点。只绕过静止的主人，不扩大休息时的伙伴互让范围。
+    const bool WorkOrRecover=Activity==ECreatureActivity::Work || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest);
+    const bool ReturningToBench=Activity==ECreatureActivity::Rest && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
+        WorkSite==Site && !bResumeWorkAfterRest && Site->CraftRecipeId.IsNone();
     struct FBlockedStand{const ACharacter* Peer;FVector Goal;double Length;};
     TArray<FBlockedStand> BlockedStands;
     for(int32 Index=0;Index<8;++Index)
@@ -58,7 +62,7 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         if(!FrontierFollowPath::ClearPath(this,Path))
         {
             CharacterBlocked=true;
-            if(Activity==ECreatureActivity::Work || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest))
+            if(WorkOrRecover || ReturningToBench)
                 for(int32 Segment=1;Segment<Path->PathPoints.Num();++Segment)
                     if(const auto* Body=FrontierFollowPath::Blocker(this,Path->PathPoints[Segment-1],Path->PathPoints[Segment]))
                     {
@@ -71,10 +75,10 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
                             Peer && Peer->Activity==ECreatureActivity::Work && Peer->Construction->GetSite();
                         if(FParse::Param(FCommandLine::Get(),TEXT("CFFarmApproachTrace")))UE_LOG(LogTemp,Display,TEXT("CF_WORK_PATH_BLOCKER self=%s blocker=%s emptyFarm=%d manualRest=%d builder=%d"),*GetName(),*GetNameSafe(Body),EmptyFarmWait,ManualRest,Builder);
                         // 制作台旁刚完成派工的主人常处于最短路上；仅为静止的本人寻找可安全走通的侧路。
-                        if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
+                        if((Activity==ECreatureActivity::Work || ReturningToBench) && Site->RequiredSpecialty==EWorkSpecialty::Crafting &&
                            Tamer && Body==Tamer->GetPawn() && Body->GetVelocity().Size2D()<10)
                             BlockedStands.Add({Body,Projected.Location,Length});
-                        else if(Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (Builder || ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
+                        else if(WorkOrRecover && Peer && Peer->Tamer==Tamer && Peer->Disposition==ECreatureDisposition::Tamed && Peer->Health>0 && (Builder || ManualRest || (Activity==ECreatureActivity::Rest && bResumeWorkAfterRest && EmptyFarmWait)) && !Peer->FeedingSite.IsValid() && Peer->GetVelocity().Size2D()<10)
                         {BlockedStands.Add({Peer,Projected.Location,Length});}
                         break;
                     }
@@ -83,6 +87,8 @@ void ACreatureCharacter::ApproachWorkSite(AWorkStation* Site)
         }
         if(Length<BestLength){BestLength=Length;Best=Projected.Location;Found=true;}
     }
+    if(Activity==ECreatureActivity::Work && Site->RequiredSpecialty==EWorkSpecialty::Crafting)
+        Site->ReportCraftPath(this,Found || CharacterBlocked);
     if(Found)
     {
         if(auto* FarmOwner=Tamer?Cast<ACFPlayerCharacter>(Tamer->GetPawn()):nullptr;FarmOwner)

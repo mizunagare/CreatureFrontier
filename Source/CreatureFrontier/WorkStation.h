@@ -32,6 +32,7 @@ public:
     bool ToggleCraftOrder(class ACFPlayerCharacter* Hero,FName Recipe);
     bool WorkCraft(class ACreatureCharacter* Pet,class ACFPlayerCharacter* Hero,float Amount);
     FString CraftStatus() const;
+    void ReportCraftPath(class ACreatureCharacter* Pet,bool Reachable);
     int32 CraftFoodDemand(class ACFPlayerCharacter* Hero) const;
     static bool ValidateCraft(const struct FFacilitySaveRecord& Record);
     static bool ValidateCraftReliefs(const class UFrontierSaveGame& Save);
@@ -39,6 +40,9 @@ public:
     const struct FFrontierRecipe* ReadyCraftRecipe(class ACFPlayerCharacter* Hero) const;
 private:
     TWeakObjectPtr<class ACreatureCharacter> CraftWorker;
+    // 只显示最近一次寻路的观察，不把瞬时路况写进存档。
+    TWeakObjectPtr<class ACreatureCharacter> StrandedWorker;
+    double LastBlockedAt=0;
     void RefreshLabel();
     UPROPERTY() TObjectPtr<class UTextRenderComponent> Label;
     UPROPERTY() TArray<TObjectPtr<class UStaticMeshComponent>> FarmPlants;

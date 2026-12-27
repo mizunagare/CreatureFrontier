@@ -132,7 +132,12 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
         Rows.Add({TEXT("V选择料源／运输目标 | X拆除前清空"),Yellow,2});
     }
     else if(auto* Door=AHomeModule::TraceDoor(Player))
-    {Audit.Context=EFrontierHUDContext::Door;Rows.Add({Door->DoorState==2?TEXT("木门 | 已开启"):TEXT("木门 | 已关闭"),Blue});Rows.Add({TEXT("E 开关（3米）| X 拆除 | 活动范围需无生物和障碍"),Yellow,3});}
+    {
+        Audit.Context=EFrontierHUDContext::Door;
+        Rows.Add({Door->DoorState==2?TEXT("木门 | 已开启"):TEXT("木门 | 已关闭"),Blue});
+        Rows.Add({Door->DoorState==2?TEXT("E 关门（3米） | X 拆除"):TEXT("E 开门（3米） | X 拆除"),Yellow});
+        Rows.Add({Door->DoorState==2?TEXT("等伙伴通过，退到门扇外再关门"):TEXT("伙伴到不了制作台？开门后会再找路"),Green,2});
+    }
     else if(auto* Site=Player->TraceFacility())
     {
         Audit.Context=Site->RequiredSpecialty==EWorkSpecialty::Farming?EFrontierHUDContext::Garden:Site->IsFoodStore()?EFrontierHUDContext::FoodStore:EFrontierHUDContext::Facility;

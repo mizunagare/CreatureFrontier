@@ -39,7 +39,7 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
     {
         auto* Collector=UCompanionCargoComponent::Collector(this);
         if(Collector)Collector->Cargo->EndPickup();
-        CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();
+        CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();StrandedWorker.Reset();
         bool Returned=false;
         for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
         {
@@ -59,9 +59,28 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
     CraftRecipeId=Id;CraftWork=0;bCraftUsesLocalStock=true;CraftWorker.Reset();Hero->Feedback=TEXT("已委托：")+Recipe->DisplayName.ToString()+TEXT("\n台内取料和收货 | 关C后E派工");return true;
 }
 
+void AWorkStation::ReportCraftPath(ACreatureCharacter* Pet,bool Reachable)
+{
+    if(Reachable)
+    {
+        if(StrandedWorker.Get()==Pet)StrandedWorker.Reset();
+        return;
+    }
+    if(!CraftRecipeId.IsNone() && IsValid(Pet) && Pet->Activity==ECreatureActivity::Work && Pet->WorkSite==this)
+    {
+        StrandedWorker=Pet;
+        LastBlockedAt=GetWorld()->GetTimeSeconds();
+    }
+}
+
 FString AWorkStation::CraftStatus() const
 {
-    if(CraftRecipeId.IsNone())return TEXT("C选配方，Shift+回车委托；C面板内E存取设施物资");
+    if(CraftRecipeId.IsNone())
+    {
+        if(CraftInventory && CraftInventory->Count(EFrontierItem::Food)>0)
+            return FString::Printf(TEXT("台内食物 %d | 按C再按E开库存\n上下选食物，退格键取一份\nC选配方，Shift+回车委托"),CraftInventory->Count(EFrontierItem::Food));
+        return TEXT("C选配方，Shift+回车委托；C面板内E存取设施物资");
+    }
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(CraftRecipeId):nullptr;
     const FString Title=FString::Printf(TEXT("委托 %s %.1f/8"),Recipe?*Recipe->DisplayName.ToString():TEXT("配方不可用"),CraftWork);
     if(!bCraftUsesLocalStock)return Title+TEXT("\n旧委托：完工扣背包原料，产物入背包");
@@ -75,6 +94,9 @@ FString AWorkStation::CraftStatus() const
     if(!Missing.IsEmpty())return Title+TEXT("\n设施还缺：")+UCraftingCatalog::FormatItems(Missing);
     const int32 Space=UInventoryComponent::StackLimit-CraftInventory->Count(Recipe->Output)+Recipe->Inputs.FindRef(Recipe->Output);
     if(Recipe->OutputAmount>Space)return Title+FString::Printf(TEXT("\n先取出%d份%s，腾出产物空间"),Recipe->OutputAmount-Space,*UCraftingCatalog::ItemName(Recipe->Output));
+    if(const auto* Waiting=StrandedWorker.Get(); Waiting && Waiting->WorkSite==this && Waiting->Health>0 &&
+        Waiting->Activity==ECreatureActivity::Work && GetWorld()->GetTimeSeconds()-LastBlockedAt<1.25)
+        return Title+TEXT("\n伙伴暂时到不了，委托保留\n请开门或清理通路");
     return Title+TEXT("\n原料已齐，成品留在设施");
 }
 
@@ -99,6 +121,7 @@ bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,fl
     const auto* Recipe=ReadyCraftRecipe(Hero);
     if(!Recipe)return false;
     auto* Stock=bCraftUsesLocalStock?CraftInventory.Get():Hero->Inventory.Get();
+    StrandedWorker.Reset();
     CraftWorker=Pet;CraftWork=FMath::Min(RequiredCraftWork,CraftWork+Amount);
     if(CraftWork>=RequiredCraftWork && Stock->Transact(Recipe->Inputs,{{Recipe->Output,Recipe->OutputAmount}}))
     {

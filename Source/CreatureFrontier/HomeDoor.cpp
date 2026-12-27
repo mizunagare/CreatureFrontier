@@ -1,6 +1,9 @@
 #include "HomeModule.h"
 #include "CFPlayerCharacter.h"
 #include "Camera/CameraComponent.h"
+#include "Engine/OverlapResult.h"
+#include "CreatureCharacter.h"
+#include "TimerManager.h"
 #include "Kismet/GameplayStatics.h"
 
 TArray<FHomePart> AHomeModule::PlacementParts(EHomeModuleKind Kind)
@@ -27,6 +30,30 @@ AHomeModule* AHomeModule::TraceDoor(ACFPlayerCharacter* Hero)
     auto* Door=Cast<AHomeModule>(Hit.GetActor());
     return Door && Door->GetKind()==EHomeModuleKind::Door && !Door->bPreview && !Door->bStaged && !Door->bUnderConstruction?Door:nullptr;
 }
+namespace
+{
+// 只在拒绝操作后短时复核，门边清空即撤下旧警告，不抢占后来操作的反馈。
+void WatchDoorNotice(TWeakObjectPtr<AHomeModule> Door,TWeakObjectPtr<ACFPlayerCharacter> Player,FString Notice,int32 Ticks)
+{
+    FTimerHandle Check;
+    Player->GetWorldTimerManager().SetTimer(Check,[Door,Player,Notice,Ticks]()
+    {
+        if(!Player.IsValid() || Player->Feedback!=Notice)return;
+        if(Door.IsValid() && Ticks>0)
+        {
+            FCollisionQueryParams Params(SCENE_QUERY_STAT(HomeDoorNotice),false,Door.Get());
+            const auto Center=Door->GetActorTransform().TransformPosition(FVector(0,110,125));
+            if(Door->GetWorld()->OverlapAnyTestByObjectType(Center,Door->GetActorQuat(),
+                FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeBox(FVector(118,118,124)),Params))
+            {
+                WatchDoorNotice(Door,Player,Notice,Ticks-1);
+                return;
+            }
+        }
+        Player->Feedback.Reset();
+    },.4f,false);
+}
+}
 bool AHomeModule::ToggleDoor(ACFPlayerCharacter* Hero)
 {
     if(!HasAuthority() || !IsValid(Hero) || !Hero->HasAuthority() || Hero->Health<=0 || Hero->GetWorld()!=GetWorld() ||
@@ -36,8 +63,21 @@ bool AHomeModule::ToggleDoor(ACFPlayerCharacter* Hero)
     {Hero->Feedback=TEXT("开关门需要瞄准3米内可见的实体门");return false;}
     FCollisionQueryParams Params(SCENE_QUERY_STAT(HomeDoorSweep),false,this);
     const FVector Center=GetActorTransform().TransformPosition(FVector(0,110,125));
-    if(GetWorld()->OverlapAnyTestByObjectType(Center,GetActorQuat(),FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeBox(FVector(118,118,124)),Params))
-    {Hero->Feedback=TEXT("门扇活动范围有生物或障碍，保持原状态");return false;}
+    TArray<FOverlapResult> Hits;
+    if(GetWorld()->OverlapMultiByObjectType(Hits,Center,GetActorQuat(),FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeBox(FVector(118,118,124)),Params))
+    {
+        if(Hits.ContainsByPredicate([Hero](const FOverlapResult& Hit){return Hit.GetActor()==Hero;}))
+            Hero->Feedback=TEXT("你挡住了门扇，退开后再按E");
+        else if(Hits.ContainsByPredicate([Hero](const FOverlapResult& Hit)
+        {
+            const auto* Pet=Cast<ACreatureCharacter>(Hit.GetActor());
+            return Pet && Hero->GetController() && Pet->Tamer==Hero->GetController();
+        }))
+            Hero->Feedback=TEXT("伙伴还在门边，等它走开再按E");
+        else Hero->Feedback=TEXT("门扇被挡住了，清空门边再按E");
+        WatchDoorNotice(this,Hero,Hero->Feedback,9);
+        return false;
+    }
     DoorState=DoorState==1?2:1;
     // 首版瞬时切换实际实体姿态；移动网格沿用引擎导航脏区更新，不隐藏碰撞。
     OnConstruction(GetActorTransform());
