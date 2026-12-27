@@ -33,8 +33,10 @@ bool AWorkStation::ServeFood(ACreatureCharacter* Pet)
     if (!Hero || Hero->Health <= 0) return false;
     FHitResult Hit; FCollisionQueryParams Params(SCENE_QUERY_STAT(TroughMeal),false,this);
     if (GetWorld()->LineTraceSingleByChannel(Hit,GetActorLocation(),Pet->GetActorLocation(),ECC_Visibility,Params) && Hit.GetActor() != Pet) return false;
-    --StoredFood; Pet->Nutrition = FMath::Min(100.0f,Pet->Nutrition+35); Pet->Stamina = FMath::Min(100.0f,Pet->Stamina+15);
+    const float Before = Pet->Nutrition;
+    --StoredFood; Pet->Nutrition = FMath::Min(100.0f,Before+35); Pet->Stamina = FMath::Min(100.0f,Pet->Stamina+15);
     Pet->AutoFeedCooldown = 3;
-    Hero->Feedback = Pet->GetCreatureName()+TEXT("已在食槽进食，即将继续原工作");
+    // 反馈只记这顿饭的实际增量；当前饱食会随时间变化，仍由伙伴面板显示。
+    Hero->Feedback = Pet->GetCreatureName()+FString::Printf(TEXT("已在食槽进食，饱食 +%.1f"),Pet->Nutrition-Before);
     RefreshLabel(); return true;
 }

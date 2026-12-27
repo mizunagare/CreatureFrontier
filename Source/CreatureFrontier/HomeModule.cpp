@@ -1,4 +1,7 @@
 #include "HomeModule.h"
+#include "HomePassageNavigation.h"
+#include "AI/Navigation/NavigationRelevantData.h"
+#include "AI/Navigation/NavigationDataResolution.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
@@ -14,6 +17,17 @@
 #include "CompanionConstructionComponent.h"
 #include "CompanionCargoComponent.h"
 #include "EngineUtils.h"
+
+void UHomePassageNavigation::CalcAndCacheBounds() const
+{
+    // 覆盖门框及两侧各半格，避免邻接的箱子与食槽把实际能走的通道合并成障碍。
+    Bounds=FBox::BuildAABB(GetOwner()->GetActorLocation()+FVector(0,0,130),FVector(200,200,170));
+}
+
+void UHomePassageNavigation::GetNavigationData(FNavigationRelevantData& Data) const
+{
+    Data.Modifiers.SetNavMeshResolution(ENavigationDataResolution::High);
+}
 
 bool UHomeModuleDefinition::IsValidDefinition() const
 {
@@ -106,6 +120,17 @@ void AHomeModule::OnConstruction(const FTransform& Transform)
         { Mesh->SetRelativeLocation(FVector(-110,110,125)); Mesh->SetRelativeRotation(FRotator(0,90,0)); }
         if(Palette) Mesh->SetMaterial(0,GetKind()==EHomeModuleKind::Door && Index==3 && DoorLeafPalette?DoorLeafPalette.Get():Palette.Get());
     }
+    // 改建期间仍按旧构件处理；预览、暂存、封回实墙时不保留入口的细分请求。
+    const auto VisibleKind=ConstructionOriginalDefinition?ConstructionOriginalDefinition->Kind:GetKind();
+    const bool Passage=!bPreview && !bStaged && (!bUnderConstruction || ConstructionOriginalDefinition) &&
+        (VisibleKind==EHomeModuleKind::Doorway || VisibleKind==EHomeModuleKind::Door);
+    auto* Detail=FindComponentByClass<UHomePassageNavigation>();
+    if(Passage && !Detail)
+    {
+        Detail=NewObject<UHomePassageNavigation>(this,NAME_None,RF_Transient);
+        Detail->RegisterComponent();
+    }
+    else if(!Passage && Detail)Detail->DestroyComponent();
 }
 void AHomeModule::ActivateInWorld()
 {

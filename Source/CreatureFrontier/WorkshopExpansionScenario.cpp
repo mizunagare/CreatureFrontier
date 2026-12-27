@@ -57,6 +57,9 @@ struct FWorkshopExpansion : FJourneyMovementQA
     bool Courtyard=false,PatioLife=false,Production=false;
     bool Restoring=false, BenchSupply=false, OneTrip=false;
     FGuid SupplySiteId;
+    // 改建中的北墙单独核对，不能混入只接受已完工模块的九件基线。
+    bool NorthPassage=false;
+    FHomeModuleRecord NorthRecord;
     bool ShiftHeld=false;
     bool Carried=false;
     TWeakObjectPtr<AHomeModule> Ground,Fence;
@@ -536,6 +539,8 @@ struct FWorkshopExpansion : FJourneyMovementQA
         auto InitialLayout=HomeLayout::Collect(World);
         if(SupplySiteId.IsValid() && InitialLayout.RemoveAll([this](const auto& R){return R.Id==SupplySiteId;})!=1)
             return Finish(false,TEXT("supply-initial-layout"));
+        if(NorthPassage && InitialLayout.RemoveAll([this](const auto& R){return R.Id==NorthRecord.Id;})!=1)
+            return Finish(false,TEXT("north-initial"));
         if(House.Num()!=(OneTrip?10:9) || Source->Facilities.Num()!=4 || !Bind() || !Ground.IsValid() || !Fence.IsValid() ||
             Fence->FloorId!=GroundId || !HouseMatches(InitialLayout,0))return Finish(false,TEXT("patio-house"));
         OldBench=Craft->GetActorTransform();Bag=Hero->Inventory->GetStacks();Workshop=Craft->CraftInventory->GetStacks();
@@ -772,6 +777,13 @@ struct FWorkshopExpansion : FJourneyMovementQA
         if(!Source || Source->FormatVersion!=FrontierCurrentSaveVersion || !(Quick?LoadQuickSlot():Hero->LoadProgress(Slot)))
             return Finish(false,TEXT("source-load"));
         House=Source->HomeModules;
+        if(NorthPassage)
+        {
+            const int32 North=House.IndexOfByPredicate([](const auto& R){return R.Transform.Equals(FTransform(FVector(0,-200,-30)),.01);});
+            if(House.Num()!=10 || North==INDEX_NONE || !HomeLayout::IsCanonical(House[North]))return Finish(false,TEXT("north-source"));
+            NorthRecord=House[North];
+            House.RemoveAt(North);
+        }
         if(BenchSupply && FParse::Param(FCommandLine::Get(),TEXT("CFPatioLoad")))
         {
             const int32 DepositedCount=FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupplyWait"))?3:0;
@@ -1051,11 +1063,12 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioSupplyScenario.inl"
 #include "PatioPickupScenario.inl"
 #include "PatioPickupChecks.inl"
+#include "PatioPassageScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPickupChecks>();
+    auto S=MakeShared<FPatioPassage>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
@@ -1063,6 +1076,7 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
     S->Production=S->PatioLife && FParse::Param(FCommandLine::Get(),TEXT("CFPatioProduce"));
     S->BenchSupply=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupply"));
     S->OneTrip=S->BenchSupply && FParse::Param(FCommandLine::Get(),TEXT("CFPatioPickup"));
+    S->NorthPassage=S->BenchSupply && FParse::Param(FCommandLine::Get(),TEXT("CFPatioPassage"));
     S->Assist=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioAssist"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
@@ -1073,6 +1087,12 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
     if (!S->Start()) return;
+    if(S->NorthPassage)
+    {
+        if(!S->StartPassage())return;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickPassage();}));
+        return;
+    }
     if(S->OneTrip)
     {
         if(!S->StartPickup())return;

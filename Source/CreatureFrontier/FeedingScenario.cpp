@@ -46,7 +46,12 @@ void RunFeedingScenario(UWorld* World, ACFPlayerCharacter* Hero)
         return Pet;
     };
     auto* First = Make(FVector(-150,-800,40)); auto* Second = Make(FVector(150,-800,40));
-    bool Serve = Trough->ServeFood(First) && !Trough->ServeFood(First) && Trough->ServeFood(Second) && Trough->StoredFood == 4 && First->Nutrition == 65 && First->Stamina == 35;
+    Second->Nutrition = 79.5f;
+    bool Serve = Trough->ServeFood(First) && Hero->Feedback == First->GetCreatureName()+TEXT("已在食槽进食，饱食 +35.0") &&
+        !Trough->ServeFood(First) && Trough->ServeFood(Second) && Hero->Feedback == Second->GetCreatureName()+TEXT("已在食槽进食，饱食 +20.5") &&
+        Trough->StoredFood == 4 && First->Nutrition == 65 && First->Stamina == 35 && Second->Nutrition == 100;
+    UE_LOG(LogTemp,Display,TEXT("CF_FEED_GAIN %s normal=%.1f capped=%.1f stock=%d"),Serve?TEXT("PASS"):TEXT("FAIL"),
+        First->Nutrition-30.f,Second->Nutrition-79.5f,Trough->StoredFood);
     First->AutoFeedCooldown = 0; First->Nutrition = 30; First->SetActivity(ECreatureActivity::Combat);
     Serve &= !Trough->ServeFood(First); First->SetActivity(ECreatureActivity::Follow);
     First->Health = 0; Serve &= !Trough->ServeFood(First); First->Health = First->GetMaxHealth();

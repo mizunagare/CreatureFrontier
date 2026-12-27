@@ -10,7 +10,7 @@ struct FPatioProduction : FWorkshopExpansion
     int32 StartSupply=0;
     bool Working=false,InTransit=false,Placed=false,Prepared=false,Stocked=false;
     bool SawGrowth=false,SawDelivery=false,SawFood=false;
-    bool BlockedSource=false,HomeMeal=false,TookFood=false;
+    bool BlockedSource=false,HomeMeal=false,TookFood=false,SawFarmerMeal=false;
     float Progress=0,PreviousNutrition=0,PreviousFarmerNutrition=0;
     int32 PreviousMeals=0,PreviousStock=0,PreviousHarvest=0,Eaten=0,Delivered=0;
     double NextStockTrace=0;
@@ -61,10 +61,19 @@ struct FPatioProduction : FWorkshopExpansion
             if(HeroTravel<1500 || Hero->GetActorLocation().X<=-175 || !CFInputQA::ShiftPress(Hero,EKeys::O) ||
                 Hero->Inventory->Count(Food)!=1 || Trough->StoredFood!=Before-1)return Finish(false,TEXT("take-dinner"));
             TookFood=true;PreviousStock=Trough->StoredFood;
-            Phase=24;Photo(TEXT("Dinner"),Aim);
+            Phase=24;At=LastTime;Photo(TEXT("Dinner"),Aim);
             return true;
         }
         if(Phase!=24 || !Ledger())return Finish(false,TEXT("return-ledger"));
+        // 玩家取出一份与农工到槽进食没有固定先后。必须亲眼核对另一份被原农工吃掉才向帮工段交档。
+        if(!SawFarmerMeal)
+        {
+            if(Eaten!=1 || LastTime-At>12){TraceProduction();return Finish(false,TEXT("return-farmer-meal"));}
+            return true;
+        }
+        if(Eaten!=2 || Trough->StoredFood || Farm->StoredFood || Pet->CarriedFood || Pet->Experience!=27 ||
+            Farmer->Experience!=47 || Farmer->WorkSite!=Farm.Get() || Farm->Crop->IsOccupied() ||
+            Hero->Inventory->Count(Food)!=1)return Finish(false,TEXT("return-shared-dinner"));
         const int32 Remains=Trough->StoredFood,AtFarm=Farm->StoredFood,Hauling=Pet->CarriedFood;
         const auto PostId=Post->PersistentId,TroughId=Trough->PersistentId;
         if(!Hero->SaveProgress(TEXT("PatioDinner")) || !Hero->LoadProgress(TEXT("PatioDinner")) ||
@@ -132,6 +141,14 @@ struct FPatioProduction : FWorkshopExpansion
                (FarmerGain>0 && !FMath::IsNearlyEqual(FarmerGain,35.f,.2f)) || !InTransit)return false;
             const int32 Meals=int32(CourierGain>0)+int32(FarmerGain>0);
             if(PreviousMeals+PreviousStock+Fresh<Meals || (FarmerGain>0 && PreviousStock<1))return false;
+            if(HomeMeal && FarmerGain>0)
+            {
+                if(SawFarmerMeal || Farmer->GetDistanceTo(Trough.Get())>220 || Farmer->AutoFeedCooldown<=0 ||
+                    Trough->StoredFood!=PreviousStock-1)return false;
+                SawFarmerMeal=true;
+                UE_LOG(LogTemp,Display,TEXT("CF_PATIO_FARMER_MEAL PASS afterTake=%d previous=%d stock=%d gain=%.2f"),
+                    int32(TookFood),PreviousStock,Trough->StoredFood,FarmerGain);
+            }
             Eaten+=Meals;
             UE_LOG(LogTemp,Display,TEXT("CF_PATIO_MEAL PASS carrier=%.2f->%.2f farmer=%.2f->%.2f previousCarry=%d previousTrough=%d eaten=%d"),
                 PreviousNutrition,Pet->Nutrition,PreviousFarmerNutrition,Farmer->Nutrition,PreviousMeals,PreviousStock,Eaten);

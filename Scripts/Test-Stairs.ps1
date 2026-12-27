@@ -10,6 +10,10 @@ $width=[int]$Matches[1];$height=[int]$Matches[2]
 if($width -lt 960 -or $height -lt 540 -or $width -gt 3840 -or $height -gt 2160){throw '楼梯预览分辨率须在960×540至3840×2160内'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $projectRoot=Split-Path $PSScriptRoot -Parent
+$header=Get-Content -LiteralPath (Join-Path $projectRoot 'Source/CreatureFrontier/FrontierSaveGame.h') -Raw -Encoding UTF8
+$version=[regex]::Match($header,'(?m)^inline\s+constexpr\s+int32\s+FrontierCurrentSaveVersion\s*=\s*(\d+)\s*;')
+if(!$version.Success){throw '无法核对当前存档版本'}
+$currentVersion=[int]$version.Groups[1].Value
 $module=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier\Binaries\Win64\CreatureFrontier.exe'}else{Join-Path $projectRoot 'Binaries\Win64\UnrealEditor-CreatureFrontier.dll'}
 $hash=Get-FrontierBuildFingerprint -LiteralPath $module
 $saved=if($BuildRoot){Join-Path $BuildRoot 'CreatureFrontier\Saved'}else{Join-Path $projectRoot 'Saved'}
@@ -53,23 +57,23 @@ try{
     $restoredVersion=0
     if($Mode -eq 'Read'){
         $prefix=if($Work){'CF_UPPER_FARM_RESTORE'}else{'CF_STAIRS_RESTORE'}
-        $versionMatch=[regex]::Match($body,($prefix+' PASS version=(34|35|36|37|38) '))
-        if(!$versionMatch.Success){throw '缺少受支持的实际恢复版本'};$restoredVersion=$versionMatch.Groups[1].Value
+        $versionMatch=[regex]::Match($body,($prefix+' PASS version=([0-9]+) '))
+        if(!$versionMatch.Success -or [int]$versionMatch.Groups[1].Value -lt 34 -or [int]$versionMatch.Groups[1].Value -gt $currentVersion){throw '缺少受支持的实际恢复版本'};$restoredVersion=$versionMatch.Groups[1].Value
     }
     $markers=if($Work){
         @('CF_UPPER_FARM_PRODUCED PASS upstairs=1 actualSteps=1 seed=0 food=1 xp=1',
           'CF_UPPER_FARM_WITHDRAW PASS upstairs=1 food=1 stored=0 follow=1',
           'CF_UPPER_FARM_RETURN PASS downstairs=1 continuous=1 food=1 seeds=1 material=94',
-          'CF_UPPER_FARM_DONE_SAVE PASS version=38 modules=12 farm=1 food=1 seeds=1 material=94 follow=1',
+          "CF_UPPER_FARM_DONE_SAVE PASS version=$currentVersion modules=12 farm=1 food=1 seeds=1 material=94 follow=1",
           ('CF_UPPER_FARM PASS mode='+$(if($Mode -eq 'Read'){1}else{0})+' phase=4 reason=complete'))
     }elseif($Mode -eq 'Legacy'){@('CF_STAIRS_LEGACY PASS version=33 modules=14 identity=1 inventory=1')}else{
         @('CF_STAIRS_DOWN PASS continuous=1','CF_STAIRS_OCCUPIED PASS rejected=1 material=109','CF_STAIRS_DISMANTLE PASS refund=6 blocked=1 modules=11 material=115',('CF_STAIRS PASS mode='+$(if($Mode -eq 'Read'){1}else{0})+' phase=6 reason=complete'))
     }
     if($Work){
-        if($Mode -eq 'Test'){$markers+=@('CF_STAIRS_INPUT PASS modules=12 material=112 upper=1 stairs=1 rotate4=1 support=1 headroom=1','CF_STAIRS_FACILITY_SPACE PASS valid=1 support=1 noBuild=1','CF_UPPER_FARM_INPUT PASS modules=12 material=94 seeds=1 reserved=1','CF_UPPER_FARM_ORDER PASS downstairs=1 aimed=1','CF_UPPER_FARM_SAVED PASS version=38 downstairs=1 task=1 seed=1 food=0')}
+        if($Mode -eq 'Test'){$markers+=@('CF_STAIRS_INPUT PASS modules=12 material=112 upper=1 stairs=1 rotate4=1 support=1 headroom=1','CF_STAIRS_FACILITY_SPACE PASS valid=1 support=1 noBuild=1','CF_UPPER_FARM_INPUT PASS modules=12 material=94 seeds=1 reserved=1','CF_UPPER_FARM_ORDER PASS downstairs=1 aimed=1',"CF_UPPER_FARM_SAVED PASS version=$currentVersion downstairs=1 task=1 seed=1 food=0")}
         else{$markers+="CF_UPPER_FARM_RESTORE PASS version=$restoredVersion modules=12 farm=1 downstairs=1 task=1 seed=1 food=0"}
     }else{
-        if($Mode -eq 'Test'){$markers+=@('CF_STAIRS_INPUT PASS modules=12 material=112 upper=1 stairs=1 rotate4=1 support=1 headroom=1','CF_STAIRS_FACILITY_SPACE PASS valid=1 support=1 noBuild=1','CF_STAIRS_NAV PASS partial=0','CF_STAIRS_UP PASS','landed=1 actualSteps=1 stored=3 material=109','CF_STAIRS_SAVE PASS version=38 identity=1 inventory=1 upper=1 bad33=1','CF_STAIRS_RESUME_INPUT PASS slow=1')}
+        if($Mode -eq 'Test'){$markers+=@('CF_STAIRS_INPUT PASS modules=12 material=112 upper=1 stairs=1 rotate4=1 support=1 headroom=1','CF_STAIRS_FACILITY_SPACE PASS valid=1 support=1 noBuild=1','CF_STAIRS_NAV PASS partial=0','CF_STAIRS_UP PASS','landed=1 actualSteps=1 stored=3 material=109',"CF_STAIRS_SAVE PASS version=$currentVersion identity=1 inventory=1 upper=1 bad33=1",'CF_STAIRS_RESUME_INPUT PASS slow=1')}
         if($Mode -eq 'Read'){$markers+="CF_STAIRS_RESTORE PASS version=$restoredVersion modules=12 stored=3 material=109"}
     }
     foreach($marker in $markers){if(!$body.Contains($marker)){throw ('缺少指定楼梯行为标记：'+$marker)}}

@@ -3,13 +3,15 @@ param(
     [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
     [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns,
-    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns,
+    [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PassageRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
 if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在途存档，请提供完整十段记录'}
 if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十段和第十一段携料休息'}
 if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的原栅栏建成档接续'}
+if($PassageRuns -and !$PickupRuns){throw '北门改建只能从第十七段的四份建材档接续'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
 $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
@@ -56,6 +58,15 @@ if($PickupRuns){
         @{Folder='PatioOne';Title='15 河岸采到一份，观察伙伴备料';Run=$PickupRuns[0];Parent=13;Supply='Pickup'},
         @{Folder='PatioCollected';Title='16 伙伴运回两份，回制作台派工';Run=$PickupRuns[1];Parent=14;Supply='Return'},
         @{Folder='PatioWoven';Title='17 台内已有四份建材，继续建设';Run=$PickupRuns[2];Parent=15;Supply='Fulfill'}
+    )
+}
+if($PassageRuns){
+    # 取消改建支线不接入正线；第十八段起依次检查台内四份、施工中途、刚退料和饭后。
+    $chapters+=@(
+        @{Folder='PatioHalfGate';Title='18 北墙已交四份，出门采料';Run=$PassageRuns[0];Parent=16;Supply='Gate'},
+        @{Folder='PatioGateWork';Title='19 北墙改建中，等候完工';Run=$PassageRuns[1];Parent=17;Supply='GateStock'},
+        @{Folder='PatioOpened';Title='20 新门已开，做饭进屋';Run=$PassageRuns[2];Parent=18;Supply='GateDone'},
+        @{Folder='PatioSupper';Title='21 伙伴吃过饭，一起回家';Run=$PassageRuns[3];Parent=19;Supply='GateMeal'}
     )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。

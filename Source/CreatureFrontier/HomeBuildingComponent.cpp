@@ -146,11 +146,11 @@ bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* W
         return false;
     }
     auto* Hero=CastChecked<ACFPlayerCharacter>(GetOwner());const auto Before=Hero->Inventory->GetStacks();
-    if(Module->ConstructionOriginalDefinition && !Hero->Inventory->GrantItems({{EFrontierItem::Material,Module->PaidMaterials/2}}))
+    const int32 Refund=Module->ConstructionOriginalDefinition?Module->PaidMaterials/2:0;
+    if(Module->ConstructionOriginalDefinition && !Hero->Inventory->GrantItems({{EFrontierItem::Material,Refund}}))
     {
         if(WaitReason)
         {
-            const int32 Refund=Module->PaidMaterials/2;
             const int32 Short=Refund-(UInventoryComponent::StackLimit-Hero->Inventory->Count(EFrontierItem::Material));
             *WaitReason=FString::Printf(TEXT("退料%d份，背包还需腾出%d份材料空间"),Refund,Short);
         }
@@ -161,6 +161,7 @@ bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* W
     Module->ConstructionOriginalDefinition=nullptr;
     Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ClearConstructionSource();Module->OnConstruction(Module->GetActorTransform());
     Hero->Feedback=FString::Printf(TEXT("%s已完工，消耗%d份材料"),*Module->Definition->DisplayName.ToString(),Module->PaidMaterials);
+    if(Refund>0)Hero->Feedback+=FString::Printf(TEXT("\n旧墙退料%d份，已放入背包"),Refund);
     return true;
 }
 bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
@@ -226,15 +227,21 @@ AHomeModule* UHomeBuildingComponent::QueueWallReplacement(AHomeModule* Module)
     if(!IsInGameThread() || !Hero || !Hero->HasAuthority() || Hero->Health<=0 || UGameplayStatics::IsGamePaused(this) || !IsValid(Module) || Module->IsActorBeingDestroyed() ||
         Module->GetWorld()!=GetWorld() || Module->bPreview || Module->bStaged || Module->bUnderConstruction || !Module->Definition || !Allowed(Module->GetKind()) || !Allowed(Selected) ||
         Module->GetKind()==Selected || Hero->GetDistanceTo(Module)>600 || !Target || !Target->IsValidDefinition() || !Hero->Research->Has(Target->RequiredResearch) ||
-        !Target->ExtraCosts.IsEmpty() || !Module->PaidExtraItems.IsEmpty() || !Module->StorageInventory->GetStacks().IsEmpty())
+        !Target->ExtraCosts.IsEmpty() || !Module->PaidExtraItems.IsEmpty())
         return Reject(TEXT("伙伴改建需瞄准6米内不同的木墙、开放窗墙或门框；门扇仍使用直接替换"));
+    // 施工扣料或取消退款后，库存可保留零数量材料键；非零材料和其他键仍拒绝。
+    for(const auto& Stack:Module->StorageInventory->GetStacks())
+        if(Stack.Key!=EFrontierItem::Material || Stack.Value!=0)return Reject(TEXT("原墙记录无效，未安排改建"));
     auto Layout=HomeLayout::Collect(GetWorld());auto* Record=Layout.FindByPredicate([Module](const FHomeModuleRecord& R){return R.Id==Module->PersistentId;});
     if(!Record || !HomeLayout::IsCanonical(*Record))return Reject(TEXT("原墙记录无效，未安排改建"));
     Record->ConstructionOriginalDefinition=Record->Definition;Record->Definition=Target;Record->bUnderConstruction=true;
     FString Reason;if(!HomeLayout::Validate(Layout,Reason) || !HomeLayout::ValidateTerrain(GetWorld(),*Record,Reason))return Reject(Reason);
     // 旧墙实体保留，目标空间到真正完工时再次检查，不提前撤销支撑或结算退款。
     Module->ConstructionOriginalDefinition=Module->Definition;Module->Definition=Target;Module->bUnderConstruction=true;Module->OnConstruction(Module->GetActorTransform());
-    Hero->Feedback=TEXT("已安排伙伴原位改建，旧墙继续承重且未扣料；V选料源后瞄准旧墙按E派工，X取消恢复原墙");return Module;
+    Hero->Feedback=Hero->GetConstructionSupply()?
+        TEXT("旧墙继续承重，规划不扣料\n料源已选，B退出后瞄准旧墙按E派工\nX取消改建并恢复旧墙"):
+        TEXT("旧墙继续承重，规划不扣料\nB退出，V选料源，瞄准旧墙按E派工\nX取消改建并恢复旧墙");
+    return Module;
 }
 AHomeModule* UHomeBuildingComponent::ReplaceWall(AHomeModule* Module)
 {
@@ -364,7 +371,17 @@ void UHomeBuildingComponent::ConfirmAimedReplacement()
     TMap<EFrontierItem,int32> Refunds={{EFrontierItem::Material,Target->PaidMaterials/2}};
     for(const auto& Cost:Target->PaidExtraItems)if(Cost.Value>=2)Refunds.Add(Cost.Key,Cost.Value/2);
     PendingReplacement=Target;PendingKind=Selected;bPendingConstruction=Plan;ReplacementDeadline=GetWorld()->GetTimeSeconds()+5;
-    Hero->Feedback=FString::Printf(TEXT("%s为%s：需%s，完工返还%s。保持瞄准，5秒内再按%s确认"),Plan?TEXT("伙伴改建"):TEXT("直接替换"),*Definition->DisplayName.ToString(),*UCraftingCatalog::FormatItems(Costs),*UCraftingCatalog::FormatItems(Refunds),Plan?TEXT("右Shift+Insert"):TEXT("Insert键"));
+    if(Plan && Target->GetKind()!=EHomeModuleKind::Door && Selected!=EHomeModuleKind::Door &&
+        Definition->ExtraCosts.IsEmpty() && Target->PaidExtraItems.IsEmpty())
+    {
+        Hero->Feedback=FString::Printf(TEXT("伙伴改建：%s | 需%d份材料\n旧墙仍承重，完工退料%d份\n保持右Shift，5秒内再按Insert确认"),
+            *Definition->DisplayName.ToString(),Definition->MaterialCost,Target->PaidMaterials/2);
+        return;
+    }
+    // 确认动作单独占一行，不能让费用和按键在不同窗口宽度下挤掉「瞄准」。
+    Hero->Feedback=FString::Printf(TEXT("%s：%s\n需%s，完工返还%s\n保持瞄准，5秒内再按%s确认"),
+        Plan?TEXT("伙伴改建"):TEXT("直接替换"),*Definition->DisplayName.ToString(),
+        *UCraftingCatalog::FormatItems(Costs),*UCraftingCatalog::FormatItems(Refunds),Plan?TEXT("右Shift+Insert"):TEXT("Insert"));
 }
 FString UHomeBuildingComponent::GetHint() const
 {

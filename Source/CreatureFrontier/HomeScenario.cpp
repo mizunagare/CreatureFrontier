@@ -186,7 +186,9 @@ void RunHomeWindowScenario(UWorld* World,ACFPlayerCharacter* Hero)
                 const auto Aim=(Wall->GetActorTransform().TransformPosition(FVector(145,0,170))-Hero->FirstPersonCamera->GetComponentLocation()).Rotation();
                 Hero->SetActorRotation(FRotator(0,Aim.Yaw,0));
                 Hero->GetController()->SetControlRotation(Aim);Hero->FirstPersonCamera->SetWorldRotation(Aim);
-                Pass &= CFInputQA::Press(Hero,EKeys::Insert) && IsValid(Wall) && Hero->Inventory->Count(EFrontierItem::Material)==Before && Hero->Feedback.Contains(TEXT("再按Insert确认"));
+                Pass &= CFInputQA::Press(Hero,EKeys::Insert) && IsValid(Wall) && Hero->Inventory->Count(EFrontierItem::Material)==Before &&
+                    Hero->Feedback.EndsWith(TEXT("\n保持瞄准，5秒内再按Insert确认"));
+                UE_LOG(LogTemp,Display,TEXT("CF_HOME_REPLACE_CONFIRM ready=%d stock=%d feedback=%s"),int32(Pass),Before,*Hero->Feedback);
                 if(FParse::Param(FCommandLine::Get(),TEXT("CFHomeReplaceCancel")))
                 {
                     const auto Timer=MakeShared<FTimerHandle>();
@@ -210,7 +212,9 @@ void RunHomeWindowScenario(UWorld* World,ACFPlayerCharacter* Hero)
                         {
                             Hero->SetActorRotation(FRotator(0,Aim.Yaw,0));Hero->GetController()->SetControlRotation(Aim);Hero->FirstPersonCamera->SetWorldRotation(Aim);
                             Pass &= Fresh();
-                            for(int32 I=0;I<8;++I)Pass &= CFInputQA::Press(Hero,EKeys::V);
+                            // 轮换完整一圈应回到开放窗墙，且先前的确认必须已失效。
+                            for(int32 I=0;I<int32(EHomeModuleKind::Count);++I)Pass &= CFInputQA::Press(Hero,EKeys::V);
+                            Pass &= Hero->HomeBuilding->Selected==EHomeModuleKind::Window;
                             Pass &= Fresh();
                             Pass &= CFInputQA::Press(Hero,EKeys::B) && !Hero->Building->IsActive();
                             Pass &= CFInputQA::Press(Hero,EKeys::B) && CFInputQA::Press(Hero,EKeys::Eight) && Fresh();

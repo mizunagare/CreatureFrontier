@@ -10,7 +10,7 @@ param(
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
     [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
-    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','Share','Stop','Late','Screen','HandScreen')][string]$PatioSupply,
+    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','Share','Stop','Late','Screen','HandScreen','GateCancel','GateStock','GateDone','GateMeal','Gate')][string]$PatioSupply,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -35,6 +35,7 @@ if($Patio){
     $QuickLoad=$true
 }
 if($Resume){$Courtyard=$true}
+if($PatioSupply -eq 'GateMeal'){$Trace=$true}
 if($MealReturn){
     if(!$Courtyard -or $Resume -or !$QuickLoad){throw '进食返程复现只接受指定的完整侧院快捷读档流程'}
     $Trace=$true
@@ -67,7 +68,7 @@ if($PatioProduce){$scope='原委托侧院内移一格、实采两材料补粮，
 if($PatioWorking){$scope='接续加工档独立完成制种，派原伙伴到运输站取货'}
 if($PatioSeeds){$scope='携种独立恢复，送种、原农工照料及收粮进入食槽'}
 if($PatioBlocked){$scope='原玩家和制作台间受阻档：保持玩家静止，核对安全绕行与继续加工'}
-if($PatioHarvest){$scope='原食槽收获档独立重启，走进家门取一份食物并保存读回'}
+if($PatioHarvest){$scope='原收获档恢复，进屋取一份、核对农工实际进食和空槽后读回'}
 if($PatioAssist){
     $scope=switch($PatioAssist){
         'Start' {'原收粮档，实采纤维、备料、单选运输伙伴帮工后保存'}
@@ -79,6 +80,11 @@ if($PatioAssist){
 }
 if($PatioSupply){
     $scope=switch($PatioSupply){
+        'GateCancel' {'取消只退四份，原地再排再撤不重复退款，原木墙恢复存读'}
+        'GateStock' {'半墙现场实走采四份，原台整组补料，原施工伙伴续工，保存施工中段'}
+        'GateDone' {'原位改建中段重启、完工退料、门柱与屋顶碰撞和原编号读回'}
+        'GateMeal' {'消耗两份旧墙退料制粮，玩家和工人穿过新门，唯一饥饿伙伴取食、农工返岗并读回'}
+        'Gate' {'从四份建材档原位改建北墙，制作台交四份、旧墙承重、等料保存'}
         'Screen' {'实体遮挡专项：先确认被挡，原伙伴自行走至侧面再采集'}
         'Late' {'回程途中玩家补一份，伙伴限量入台，存档后取回多余纤维'}
         'Share' {'伙伴已有一份，玩家手采再送回一份，交货不多采'}
@@ -130,6 +136,11 @@ try {
         if($PatioSupply -eq 'Return'){$argsList+='-CFPatioOne'}
         if($PatioSupply -eq 'Fulfill'){$argsList+='-CFPatioLoaded'}
         if($PatioSupply -eq 'Crossing'){$argsList+=@('-CFPatioCrossing','-CFPatioLoad','-CFFarmApproachTrace')}
+        if($PatioSupply -eq 'GateCancel'){$argsList+=@('-CFPatioPassage','-CFPassageCancel')}
+        if($PatioSupply -eq 'GateStock'){$argsList+=@('-CFPatioPassage','-CFPassageStock')}
+        if($PatioSupply -eq 'GateDone'){$argsList+=@('-CFPatioPassage','-CFPassageDone')}
+        if($PatioSupply -eq 'GateMeal'){$argsList+=@('-CFPatioPassage','-CFPassageMeal')}
+        if($PatioSupply -eq 'Gate'){$argsList+='-CFPatioPassage'}
         if($PatioSupply -eq 'HandScreen'){$argsList+=@('-CFPatioHandScreen','-CFRenovationTrace')}
         if($PatioSupply -eq 'Brush'){$argsList+='-CFPatioBrush'}
         if($PatioSupply -in @('Weave','Reserve')){$argsList+='-CFPatioWeaving'}
@@ -174,6 +185,7 @@ try {
     $raw=Get-Content -LiteralPath $log -Raw
     if($p.ExitCode -ne 0 -or $raw -match '\bFAIL\b|Fatal error|Assertion failed|Ensure condition failed' -or
        !$raw.Contains('LogExit: Exiting.')){throw ('扩建验证失败：'+$log)}
+    if($PatioSupply -like 'Gate*' -and $raw.Contains('will be loaded empty because it has been built with different navmesh settings')){throw '地图导航参数不匹配'}
     if((Get-FrontierBuildFingerprint -LiteralPath $inputCopy) -ne $sourceHash){throw '只读输入槽发生变化'}
     if($QuickLoad){
         $loader=[regex]::Match($raw,'CF_WORKSHOP_QUICK PASS F9=1 confirm=1 continued=1 saved=([^\r\n]+)')
@@ -187,6 +199,64 @@ try {
         'CF_PICKUP_HARVEST PASS taken=1 held=1 reed=6'
         'CF_PICKUP_ONE PASS cargo=1 reed=6 table=0 returning=0'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-one'
+    }elseif($PatioSupply -eq 'GateCancel'){
+        $done='PatioWallBack'
+        'CF_PASSAGE_SOURCE PASS branch=1'
+        'CF_PASSAGE_NAV PASS open=0 sweeps=2 full=1 direct=0'
+        'CF_PASSAGE_REPLAN PASS noLoad=1 empty=1 refund=0 bag=4'
+        'CF_PASSAGE_UNDO PASS refund=4 paid=6 idle=1 wall=1 blocked=1 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-restored'
+    }elseif($PatioSupply -eq 'GateStock'){
+        $done='PatioGateWork'
+        'CF_PASSAGE_SOURCE PASS branch=2'
+        'CF_PASSAGE_NAV PASS open=0 sweeps=2 full=1 direct=0'
+        'CF_PASSAGE_RESUME PASS worker=1 stored=4 table=0 blocked=1'
+        'CF_PASSAGE_BRUSH PASS brush=18 bag=4 paid=4 work=0'
+        'CF_PASSAGE_STOCK PASS table=4 paid=4 bag=0 original=1'
+        'CF_PASSAGE_CARRY PASS held=3 table=1 paid=4'
+        'CF_PASSAGE_DROP PASS held=0 paid=7'
+        'CF_PASSAGE_CARRY PASS held=1 table=0 paid=7'
+        'CF_PASSAGE_DROP PASS held=0 paid=8'
+        'CF_PASSAGE_MID PASS paid=8 table=0 bag=0 blocked=1 trips=2'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-ready'
+    }elseif($PatioSupply -eq 'GateDone'){
+        $done='PatioOpened'
+        'CF_PASSAGE_SOURCE PASS branch=3'
+        'CF_PASSAGE_NAV PASS open=1 sweeps=2 full=1 direct=1'
+        'CF_PASSAGE_BUILD PASS sameWall=1 stored=8'
+        'CF_PASSAGE_FINISH PASS paid=8 refund=3 frame=1 roof=1 pillars=2 empty=1 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-open'
+    }elseif($PatioSupply -eq 'GateMeal'){
+        $done='PatioSupper'
+        $hungry=[regex]::Matches($raw,'CF_PASSAGE_HUNGRY PASS diner=(worker|farmer) id=([A-F0-9]{32}) ')
+        $eater=[regex]::Matches($raw,'CF_FEED_SERVED id=([A-F0-9]{32}) ')
+        if($hungry.Count -ne 1 -or $eater.Count -ne 1 -or $eater[0].Groups[1].Value -ne $hungry[0].Groups[2].Value -or
+            [regex]::Matches($raw,'CF_PASSAGE_CROSS PASS').Count -ne 2 -or
+            [regex]::Matches($raw,'CF_PASSAGE_SERVED PASS').Count -ne 1){throw '预期饥饿伙伴、进食身份、次数或过门记录不符'}
+        $record.Diner=$hungry[0].Groups[1].Value
+        $record.DinerId=$eater[0].Groups[1].Value
+        'CF_PASSAGE_SOURCE PASS branch=4'
+        'CF_PASSAGE_NAV PASS open=1 sweeps=2 full=1 direct=1'
+        'CF_PASSAGE_FOOD PASS refund=3 spent=2 bag=1 food=1'
+        'CF_PASSAGE_CROSS PASS who=hero'
+        'CF_PASSAGE_CROSS PASS who=worker'
+        'CF_PASSAGE_PANTRY PASS heroInside=1 stored=1 bag=0'
+        'CF_FEED_SERVED id='
+        'CF_PASSAGE_SERVED PASS stock=0'
+        ('CF_PASSAGE_DUTY PASS diner='+$record.Diner+' atFarm=1 following=1')
+        'CF_PASSAGE_SUPPER PASS player=1 worker=1 eaten=1 material=1 food=0 trough=0 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-supper'
+    }elseif($PatioSupply -eq 'Gate'){
+        $done='PatioHalfGate'
+        'CF_PASSAGE_SOURCE PASS branch=0'
+        'CF_PASSAGE_NAV PASS open=0 sweeps=2 full=1 direct=0'
+        'CF_PASSAGE_PLAN PASS table=4 spent=0 old=6 new=8 blocked=1 single=1'
+        'CF_PASSAGE_CARRY PASS held=3 table=1 paid=0'
+        'CF_PASSAGE_DROP PASS held=0 paid=3'
+        'CF_PASSAGE_CARRY PASS held=1 table=0 paid=3'
+        'CF_PASSAGE_DROP PASS held=0 paid=4'
+        'CF_PASSAGE_WAIT PASS paid=4 table=0 missing=4 work=0 refund=0 blocked=1 trips=2'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-half'
     }elseif($PatioSupply -eq 'Screen'){
         $done='PatioSideGather'
         'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
@@ -386,7 +456,8 @@ try {
     }elseif($PatioHarvest){
         $done='PatioDinner'
         'CF_PATIO_COLD_HARVEST PASS'
-        'CF_PATIO_DINNER PASS player=1'
+        'CF_PATIO_FARMER_MEAL PASS'
+        'CF_PATIO_DINNER PASS player=1 eaten=2 farm=0 carried=0 trough=0 restored=1'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-dinner'
     }elseif($PatioSeeds){
         $done='PatioHarvest'
@@ -467,6 +538,11 @@ try {
         $folder=Join-Path $saved ('ExpansionPreview/'+$shots.Groups[1].Value)
         $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
         if($PatioSupply -eq 'Pickup'){$scenes=@('MissingFiber','RiverOrder','Ordered')}
+        elseif($PatioSupply -eq 'GateCancel'){$scenes=@('GateCancelled','GateReplanned')}
+        elseif($PatioSupply -eq 'GateStock'){$scenes=@('GateBrush','GateNeed','GateWork')}
+        elseif($PatioSupply -eq 'GateDone'){$scenes=@('GateResumed','GateRefund')}
+        elseif($PatioSupply -eq 'GateMeal'){$scenes=@('GateFood','GatePantry','GateTogether')}
+        elseif($PatioSupply -eq 'Gate'){$scenes=@('GatePrice','GatePlan','GateWait')}
         elseif($PatioSupply -eq 'Screen'){$scenes=@('Screen','SideGather')}
         elseif($PatioSupply -eq 'Late'){$scenes=@('HandFiber','WaitingTrip','OneLeft','SpareFiber','TwoHere')}
         elseif($PatioSupply -eq 'Share'){$scenes=@('HandFiber','WaitingTrip','OneLeft','TwoHere')}
@@ -514,7 +590,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioSideGather','PatioSpare','PatioShared','PatioStopped','PatioRetrieved','PatioOne','PatioCollected','PatioWoven','PatioHeld','PatioBuilderRest','PatioBrush','PatioHand','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioSideGather','PatioSpare','PatioShared','PatioStopped','PatioRetrieved','PatioOne','PatioCollected','PatioWoven','PatioHeld','PatioBuilderRest','PatioBrush','PatioHand','PatioWallBack','PatioGateWork','PatioOpened','PatioSupper','PatioHalfGate','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)
