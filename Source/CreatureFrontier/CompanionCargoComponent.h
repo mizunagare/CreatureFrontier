@@ -4,6 +4,9 @@
 #include "FrontierItems.h"
 #include "CompanionCargoComponent.generated.h"
 class AHomeModule;
+class AResourceNode;
+class ACreatureCharacter;
+class UFrontierSaveGame;
 class AWorkStation;
 struct FFacilitySaveRecord;
 class ACFPlayerCharacter;
@@ -22,6 +25,11 @@ public:
     AActor* GetDestination() const;
     bool Assign(AHomeModule* Crate,ACFPlayerCharacter* Hero);
     bool AssignWorkshop(AWorkStation* Workshop,ACFPlayerCharacter* Hero);
+    bool IsPickup() const { return PickupLimit>0; }
+    bool BeginPickup(AResourceNode* Node,AWorkStation* Workshop,ACFPlayerCharacter* Hero);
+    void EndPickup();
+    static ACreatureCharacter* Collector(const AWorkStation* Workshop);
+    static bool ValidatePickups(const UFrontierSaveGame& Save);
     void CancelOrder();
     bool ValidateOrder();
     bool TickDelivery(float DeltaSeconds,ACFPlayerCharacter* Hero);
@@ -33,6 +41,10 @@ public:
     static bool ValidateSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,const FFacilitySaveRecord* Workshop=nullptr);
 private:
     friend class AResourceNode;
+    // 只补原委托的一趟，不因玩家后来取料而悄悄扩大最初数量。
+    FName PickupRecipe;
+    int32 PickupLimit=0;
+    int32 PickupDemand() const;
     bool Receive(EFrontierItem Item);
     bool AssignDestination(AActor* Target,ACFPlayerCharacter* Hero);
     TWeakObjectPtr<AActor> Destination;

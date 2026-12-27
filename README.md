@@ -1,6 +1,8 @@
 # 幻兽边境
 
-最新试玩：**保留委托，给工地补最后一份材料**。在 `F:\CreatureFrontierBuilds\WorkshopRestock\PatioDemo` 双击「13 材料在背包，给制作台补料」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。瞄准台面按 **C → E → 回车**，看到「已交齐」后按 E 关库存，等伙伴建成栅栏。想从出门实采开始选 12，看完工后家园选 14；01～11 也在同一包。各入口存档独立。[操作与验证范围](Docs/WORKSHOP_CONSTRUCTION.md)。
+最新试玩：**和伙伴从河岸带回两份纤维，编成四份建材**。在 `F:\CreatureFrontierBuilds\WorkshopRiver\PatioDemo` 双击「16 伙伴运回两份，回制作台派工」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。向东南回侧院，等原台显示「原料已齐」，对橙色烬尾兽按 **L**，再瞄准制作台按 **E**。伙伴累了先让它休息。想自己派它采集，选 14；想直接用建材，选 17。01～17 各自有独立存档。[派单、分工及验收记录](Docs/WORKSHOP_PICKUP.md)。
+
+旧版补料试玩：**保留委托，给工地补最后一份材料**。在 `F:\CreatureFrontierBuilds\WorkshopRestock\PatioDemo` 双击「13 材料在背包，给制作台补料」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。瞄准台面按 **C → E → 回车**，看到「已交齐」后按 E 关库存，等伙伴建成栅栏。想从出门实采开始选 12，看完工后家园选 14；01～11 也在同一包。各入口存档独立。[操作与验证范围](Docs/WORKSHOP_CONSTRUCTION.md)。
 
 旧版休息试玩：**带料休息后继续搭栅栏**。在 `F:\CreatureFrontierBuilds\WorkshopResume\PatioDemo` 双击「11 携料休息中，观察醒来续工」，进入地图按 **F9 → 回车 → Esc**，不要先按 F5。原地等约 7 秒，烬尾兽醒来送完 3＋1 份材料，再施工约 6 秒。想换岗则用 L 选它、F 召回、Z 取回材料，再对运输站按 E。农工遇到停步的施工伙伴可主动绕行。01～10 为同包主线，11 从 09 分出；[操作与验收证据](Docs/WORKSHOP_CONSTRUCTION.md)。
 

@@ -33,6 +33,7 @@ struct FPatioSupply : FPatioAssist
         Reassign=FParse::Param(FCommandLine::Get(),TEXT("CFPatioReassign"));
         BeginBreak=FParse::Param(FCommandLine::Get(),TEXT("CFPatioBreak"));
         ColdRest=FParse::Param(FCommandLine::Get(),TEXT("CFPatioColdRest"));
+        HandScreen=FParse::Param(FCommandLine::Get(),TEXT("CFPatioHandScreen"));
         BrushFixture=FParse::Param(FCommandLine::Get(),TEXT("CFPatioBrush"));
         Weaving=FParse::Param(FCommandLine::Get(),TEXT("CFPatioWeaving"));
         Hauling=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLoad"));
@@ -180,6 +181,103 @@ struct FPatioSupply : FPatioAssist
         return true;
     }
 
+    // 仅在专用受阻测试中放置实体挡板。与伙伴备料共用网格和碰撞。
+    TWeakObjectPtr<AStaticMeshActor> GatherScreen;
+    AStaticMeshActor* BlockBank(const FVector& Radial)
+    {
+        auto* Block=World->SpawnActor<AStaticMeshActor>();
+        if(!Block)return nullptr;
+        auto* Mesh=Block->GetStaticMeshComponent();
+        Mesh->SetMobility(EComponentMobility::Movable);
+        Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
+        Mesh->SetCollisionProfileName(TEXT("BlockAll"));
+        const FVector Center=Reed->GetActorLocation()+Radial*90+FVector(0,0,40);
+        Block->SetActorTransform(FTransform(Radial.Rotation(),Center,FVector(.20,.74,1.8)));
+        GatherScreen=Block;
+        return Block;
+    }
+
+    // 先检查角色、准星与胶囊通路，移动完成后仍必须由采集系统确认视线。
+    bool StepBesideReed(int32 Destination)
+    {
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(ReedSide),false,Hero);
+        const FVector Center=Reed->GetActorLocation();
+        auto Clear=[&](const FVector& From)
+        {
+            FHitResult Obstacle;
+            return World->LineTraceSingleByChannel(Obstacle,From,Center,ECC_Visibility,Query) &&
+                Obstacle.GetActor()==Reed.Get();
+        };
+        const auto* Shape=Hero->GetCapsuleComponent();
+        const float Radius=Shape->GetScaledCapsuleRadius();
+        const float Half=Shape->GetScaledCapsuleHalfHeight();
+        const auto ViewOffset=Hero->FirstPersonCamera->GetComponentLocation()-LastH;
+        const FVector Axis=(LastH-Center).GetSafeNormal2D();
+        for(int32 Step:{1,-1,2,-2,3,-3})
+        {
+            const FVector Candidate=Center+Axis.RotateAngleAxis(55.f*Step,FVector::UpVector)*165+FVector(0,0,40);
+            FHitResult Obstacle;
+            if(!Clear(Candidate) || !Clear(Candidate+ViewOffset) ||
+                World->SweepSingleByChannel(Obstacle,LastH,Candidate,FQuat::Identity,ECC_Pawn,
+                    FCollisionShape::MakeCapsule(Radius,Half-1),Query))continue;
+            UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_SHIFT clear=1 goal=%s"),*Candidate.ToString());
+            return Plan(Candidate,Destination);
+        }
+        return false;
+    }
+
+    bool HandScreen=false;
+    FVector BeforeStep;
+    bool BeginBankGather()
+    {
+        if(!GatherAtBank())return false;
+        if(!HandScreen || Phase!=3)return true;
+        const FVector Center=Reed->GetActorLocation();
+        BeforeStep=LastH;
+        auto* Block=BlockBank((LastH-Center).GetSafeNormal2D());
+        FHitResult Hit;
+        FCollisionQueryParams Q(SCENE_QUERY_STAT(HandScreen),false,Hero);
+        if(!Block || !World->LineTraceSingleByChannel(Hit,LastH,Center,ECC_Visibility,Q) || Hit.GetActor()!=Block ||
+            Block->GetStaticMeshComponent()->GetCollisionResponseToChannel(ECC_Pawn)!=ECR_Block || Reed->CanReach(Hero,300) ||
+            Hero->GetDistanceTo(Reed.Get())>300 || !Hero->Gathering->IsGathering() || Reed->Remaining!=8 ||
+            Hero->Inventory->Count(Fiber)!=1 || Reed->HarvestCooldown<=0)return Finish(false,TEXT("hand-screen"));
+        UE_LOG(LogTemp,Display,TEXT("CF_HAND_SCREEN PASS interrupted=1 bag=1 reed=8 cooldown=%.3f"),Reed->HarvestCooldown);
+        Phase=61;return true;
+    }
+
+    bool AfterHandScreen()
+    {
+        if(!HandScreen || !GatherScreen.IsValid() || !GatherScreen->GetActorEnableCollision() || LastTime-At>8 ||
+            Hero->Gathering->IsGathering())return Finish(false,TEXT("hand-cancel"));
+        const FVector Center=Reed->GetActorLocation();
+        if(Phase==63)
+        {
+            if(Hero->Inventory->Count(Fiber)!=2 || Reed->Remaining!=7 || !Hero->SaveProgress(TEXT("PatioHand")))
+                return Finish(false,TEXT("hand-save"));
+            return Finish(true,TEXT("patio-hand"));
+        }
+        if(Hero->Inventory->Count(Fiber)!=1 || Reed->Remaining!=8)return Finish(false,TEXT("hand-loss"));
+        if(Phase==61)
+        {
+            if(!Hero->Feedback.Contains(TEXT("采集受阻")) || Reed->CanReach(Hero,300))
+                return Finish(false,TEXT("hand-warning"));
+            if(Photo(TEXT("HandStopped"),Center) || LastTime-At<1.3 || Reed->HarvestCooldown>0)return true;
+            if(!CFInputQA::Release(Hero,EKeys::M))return Finish(false,TEXT("hand-release"));
+            UE_LOG(LogTemp,Display,TEXT("CF_HAND_STOP PASS bag=1 reed=8 cooled=1 stopped=1"));
+            return StepBesideReed(62) || Finish(false,TEXT("hand-side"));
+        }
+        const int32 R=Move();
+        if(R<0)return Finish(false,TEXT("hand-walk"));
+        if(!R)return true;
+        Face(Center);
+        if(FVector::Dist2D(LastH,BeforeStep)<90 || Hero->TraceResource()!=Reed.Get() || !Reed->CanReach(Hero,300) ||
+            !CFInputQA::Press(Hero,EKeys::M) || !Hero->Gathering->IsGathering() || !CFInputQA::Release(Hero,EKeys::M) ||
+            Hero->Inventory->Count(Fiber)!=2 || Reed->Remaining!=7 || !AuditSupply())return Finish(false,TEXT("hand-again"));
+        UE_LOG(LogTemp,Display,TEXT("CF_HAND_AGAIN PASS bag=2 reed=7 visible=1 step=%.1f"),FVector::Dist2D(LastH,BeforeStep));
+        Phase=63;Photo(TEXT("HandAgain"),Center);
+        return true;
+    }
+
     bool SupplyWalk()
     {
         if(Phase==31)
@@ -229,12 +327,13 @@ struct FPatioSupply : FPatioAssist
                 }
                 return Plan(Reed->GetActorLocation()+FVector(150,-160,40),2) || Finish(false,TEXT("supply-reed-plan"));
             }
-            if(Phase==2){Phase=21;At=LastTime;return GatherAtBank();}
+            if(Phase==2){Phase=21;At=LastTime;return BeginBankGather();}
             if(Phase==4){Phase=41;At=LastTime;return true;}
             if(Phase==5)return Plan(FVector(250,30,40),6) || Finish(false,TEXT("supply-bench-plan"));
             return LoadWeave();
         }
-        if(Phase==21)return GatherAtBank();
+        if(Phase==21)return BeginBankGather();
+        if(Phase>=61 && Phase<=63)return AfterHandScreen();
         if(Phase==3)
         {
             Face(Reed->GetActorLocation());

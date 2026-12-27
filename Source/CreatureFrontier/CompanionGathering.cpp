@@ -7,6 +7,7 @@
 #include "EngineUtils.h"
 #include "CreatureDefinition.h"
 #include "CompanionCargoComponent.h"
+#include "CompanionApproach.h"
 #include "CompanionConstructionComponent.h"
 
 AResourceNode* ACreatureCharacter::GetFieldResource() const { return FieldResource.Get(); }
@@ -82,6 +83,23 @@ void ACreatureCharacter::TickGathering(float DeltaSeconds,ACFPlayerCharacter* Re
     if(!Node->CanReach(this,220))
     {
         WorkProgress=0;
+        // 已在工作半径内但射线被挡，继续直走可能始终停在同一侧。用可达站位侧移，
+        // 不豁免工作距离、体力、采集耗时或实际结算时的第二次视线检查。
+        if(Field && GetDistanceTo(Node)<=220)
+        {
+            const double Now=GetWorld()->GetTimeSeconds();
+            if(Now<NextNavigationUpdate)return;
+            FVector Side;
+            const bool Found=FindCompanionApproach(this,Node,Side);
+            if(FParse::Param(FCommandLine::Get(),TEXT("CFRenovationTrace")))
+            {
+                FHitResult Hit;FCollisionQueryParams Q(SCENE_QUERY_STAT(GatherSight),false,this);
+                GetWorld()->LineTraceSingleByChannel(Hit,GetActorLocation(),Node->GetActorLocation(),ECC_Visibility,Q);
+                UE_LOG(LogTemp,Display,TEXT("CF_GATHER_SIDE blocker=%s found=%d from=%s goal=%s progress=0"),
+                    *GetNameSafe(Hit.GetActor()),Found,*GetActorLocation().ToString(),Found?*Side.ToString():TEXT("none"));
+            }
+            if(Found){NavigateTo(Side,12);return;}
+        }
         FVector Direction=GetActorLocation()-Node->GetActorLocation(); Direction.Z=0;
         if(!Direction.Normalize()) Direction=FVector::ForwardVector;
         FVector Approach=Node->GetActorLocation()+Direction*150; Approach.Z=GetActorLocation().Z;

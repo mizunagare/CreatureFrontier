@@ -118,7 +118,12 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
     }
     else if(auto* Construction=AHomeModule::TraceConstruction(Player))
     {Audit.Context=EFrontierHUDContext::Facility;Rows.Add({TEXT("伙伴施工"),Blue});Rows.Add({Construction->ConstructionStatus(Player),Yellow,6});}
-    else if(auto* Node=Player->TraceResource()){Audit.Context=EFrontierHUDContext::Resource;Rows.Add({TEXT("资源"),Blue});Rows.Add({Node->GetStatus(),Yellow,4});}
+    else if(auto* Node=Player->TraceResource())
+    {
+        Audit.Context=EFrontierHUDContext::Resource;Rows.Add({TEXT("资源"),Blue});Rows.Add({Node->GetStatus(),Yellow,4});
+        if(auto* Selected=Player->GetDeliveryWorkshop();Selected && Selected->bCraftUsesLocalStock)
+            Rows.Add({TEXT("E 连续采集 | L单选跟随伙伴，Shift+E补一趟"),Green,2});
+    }
     else if(auto* Crate=Player->Storage->TraceCrate())
     {
         Audit.Context=EFrontierHUDContext::Storage;Rows.Add({Player->GetDeliveryCrate()==Crate?TEXT("当前料箱"):TEXT("储物箱"),Blue});
@@ -153,10 +158,12 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
             const auto Supply=FConstructionSupply::Inspect(Site);
             Rows.Add({FString::Printf(TEXT("%s | 施工可用%d | 委托留%d"),
                 Player->GetDeliveryWorkshop()==Site?TEXT("已选料源"):TEXT("V选料源／收货"),Supply.Available(),Supply.Reserved),Yellow,2});
-            if (Site->GetCraftHelper())
+            if (auto* Collector=UCompanionCargoComponent::Collector(Site))
+                Rows.Add({Collector->Cargo->Status()+TEXT("\n交后跟随 | F召回，Z取回资源"),Green,3});
+            else if (Site->GetCraftHelper())
                 Rows.Add({TEXT("帮工中 | 完工或撤单后回原运输站\nF 召回帮工伙伴并取消返岗"),Green,2});
             else if (Site->bCraftUsesLocalStock)
-                Rows.Add({TEXT("L 单选空闲运输伙伴，Shift+E 帮工\n做完这单回原站"),Yellow,2});
+                Rows.Add({TEXT("Shift+E：空闲运输伙伴帮工后返岗\nV选台，L单选跟随伙伴，对资源Shift+E备料"),Yellow,2});
             else Rows.Add({TEXT("选定后瞄准工地或资源点按E派工"),Yellow,2});
         }
         Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});

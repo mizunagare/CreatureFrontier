@@ -7,6 +7,7 @@
 #include "FrontierSaveGame.h"
 #include "Kismet/GameplayStatics.h"
 #include "StorageInteractionComponent.h"
+#include "ResourceNode.h"
 #include "TransportReach.h"
 #include "WorkStation.h"
 
@@ -22,6 +23,14 @@ void ACFPlayerCharacter::CommandCraftRelief()
 {
     if (!HasAuthority() || Health<=0 || UGameplayStatics::IsGamePaused(this) || Building->IsActive()) return;
     if (Storage->IsOpen() || IsBackpackOpen()) { CommandWork(); return; }
+    if(auto* Node=TraceResource())
+    {
+        auto* Follower=SelectedCompanion.Get();
+        if(!bSingleCompanionMode || !IsCommandTarget(Follower))
+        { Feedback=TEXT("先用L单选一位空手跟随的伙伴，再按Shift+E备料");return; }
+        Follower->Cargo->BeginPickup(Node,GetDeliveryWorkshop(),this);
+        return;
+    }
     AWorkStation* Bench=TraceFacility();
     if (!IsValid(Bench) || Bench->RequiredSpecialty!=EWorkSpecialty::Crafting || !Bench->bPlayerBuilt)
     { Feedback=TEXT("帮工需瞄准6米内的自建制作台，原指令未改变"); return; }
@@ -48,6 +57,8 @@ bool ACreatureCharacter::BeginCraftRelief(AWorkStation* Bench, ACFPlayerCharacte
     { Hero->Feedback=TEXT("制作台超出这位伙伴原运输站的10米范围"); return false; }
     if (!Bench->bCraftUsesLocalStock || Bench->CraftRecipeId.IsNone())
     { Hero->Feedback=TEXT("先在制作台按C选配方，Shift+回车委托一单"); return false; }
+    if (UCompanionCargoComponent::Collector(Bench))
+    { Hero->Feedback=TEXT("已有伙伴为这张委托备料，请先等它交货或召回");return false; }
     if (!Bench->ReadyCraftRecipe(Hero))
     { Hero->Feedback=TEXT("暂不能帮工：请检查台内原料、产物空间和配方"); return false; }
     for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)

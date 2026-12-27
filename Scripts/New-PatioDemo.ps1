@@ -2,12 +2,14 @@ param(
     [Parameter(Mandatory)][string]$BuildRoot,
     [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
     [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun,
-    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns,
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
 if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在途存档，请提供完整十段记录'}
 if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十段和第十一段携料休息'}
+if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的原栅栏建成档接续'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
 $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
@@ -47,6 +49,13 @@ if($RestockRuns){
         @{Folder='PatioHeld';Title='12 工地缺一份，出门采料';Run=$RestockRuns[0];Parent=7;Supply='Reserve'},
         @{Folder='PatioRestock';Title='13 材料在背包，给制作台补料';Run=$RestockRuns[1];Parent=11;Supply='Refill'},
         @{Folder='PatioWalked';Title='14 栅栏已建好，保留编织委托';Run=$RestockRuns[2];Parent=12;Supply='Deposit'}
+    )
+}
+if($PickupRuns){
+    $chapters+=@(
+        @{Folder='PatioOne';Title='15 河岸采到一份，观察伙伴备料';Run=$PickupRuns[0];Parent=13;Supply='Pickup'},
+        @{Folder='PatioCollected';Title='16 伙伴运回两份，回制作台派工';Run=$PickupRuns[1];Parent=14;Supply='Return'},
+        @{Folder='PatioWoven';Title='17 台内已有四份建材，继续建设';Run=$PickupRuns[2];Parent=15;Supply='Fulfill'}
     )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。

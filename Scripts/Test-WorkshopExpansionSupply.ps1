@@ -10,7 +10,7 @@ param(
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
     [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
-    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack')][string]$PatioSupply,
+    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','Share','Stop','Late','Screen','HandScreen')][string]$PatioSupply,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -79,7 +79,16 @@ if($PatioAssist){
 }
 if($PatioSupply){
     $scope=switch($PatioSupply){
+        'Screen' {'实体遮挡专项：先确认被挡，原伙伴自行走至侧面再采集'}
+        'Late' {'回程途中玩家补一份，伙伴限量入台，存档后取回多余纤维'}
+        'Share' {'伙伴已有一份，玩家手采再送回一份，交货不多采'}
+        'Stop' {'玩家撤销委托，保留已采资源，重下同配方不续旧任务'}
+        'PickupRules' {'单趟备料损坏读写、普通派工保护、休息召回和直接取回'}
+        'Pickup' {'原栅栏完工后，单选伙伴并选台，走到河边派单趟备料，采到第一份纤维'}
+        'Return' {'单趟采集中独立恢复，采到第二份即送回制作台，走上归途后保存'}
+        'Fulfill' {'单趟回程独立恢复，原台交货跟随，玩家再派工编织建材，原屋和存档读回'}
         'Brush' {'原灌木受阻档：原地拒绝、保护储量，向东实走换位后采集一份'}
+        'HandScreen' {'玩家采第一份后实体遮挡，停采留料、侧移再按键'}
         'Gather' {'原农工照料第二茬、实采材料和纤维、运输者帮工编织至中段'}
         'Crossing' {'原农工和施工伙伴迎面受阻实档，双方实走回岗，供料完成东栅栏'}
         'Weave' {'编织续工，台内成品4，V选料源并规划东栅栏，首趟携料3'}
@@ -112,7 +121,16 @@ try {
     if($PatioProduce -or $PatioAssist -or $PatioSupply){$argsList+='-CFPatioProduce'}
     if($PatioSupply){
         $argsList+='-CFPatioSupply'
+        if($PatioSupply -in @('Pickup','Return','Fulfill')){$argsList+='-CFPatioPickup'}
+        if($PatioSupply -eq 'Screen'){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioScreen','-CFRenovationTrace')}
+        if($PatioSupply -eq 'Late'){$argsList+='-CFPatioLate'}
+        if($PatioSupply -in @('Share','Stop','Late')){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioGap')}
+        if($PatioSupply -eq 'Stop'){$argsList+='-CFPatioStop'}
+        if($PatioSupply -eq 'PickupRules'){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioPickupRules')}
+        if($PatioSupply -eq 'Return'){$argsList+='-CFPatioOne'}
+        if($PatioSupply -eq 'Fulfill'){$argsList+='-CFPatioLoaded'}
         if($PatioSupply -eq 'Crossing'){$argsList+=@('-CFPatioCrossing','-CFPatioLoad','-CFFarmApproachTrace')}
+        if($PatioSupply -eq 'HandScreen'){$argsList+=@('-CFPatioHandScreen','-CFRenovationTrace')}
         if($PatioSupply -eq 'Brush'){$argsList+='-CFPatioBrush'}
         if($PatioSupply -in @('Weave','Reserve')){$argsList+='-CFPatioWeaving'}
         if($PatioSupply -eq 'Break'){$argsList+='-CFPatioBreak'}
@@ -162,12 +180,70 @@ try {
         if(!$loader.Success -or [IO.Path]::GetFullPath($loader.Groups[1].Value.Trim()).TrimEnd('\') -ne $saved){throw '未在独立用户目录完成暂停、确认和继续'}
     }
     $done=if($Courtyard){'WorkshopExpansionDone'}else{'WorkshopExpansionSupplied'}
-    $markers=if($PatioSupply -eq 'Brush'){
+    $markers=if($PatioSupply -eq 'Pickup'){
+        $done='PatioOne'
+        'CF_PICKUP_LOAD PASS count=0 returning=0 revision=2'
+        'CF_PICKUP_ASSIGN PASS single=1 selected=1 limit=2 held=0 farmer=1'
+        'CF_PICKUP_HARVEST PASS taken=1 held=1 reed=6'
+        'CF_PICKUP_ONE PASS cargo=1 reed=6 table=0 returning=0'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-one'
+    }elseif($PatioSupply -eq 'Screen'){
+        $done='PatioSideGather'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_SCREEN PASS blocked=1 held=1 reed=6'
+        'CF_GATHER_SIDE blocker=StaticMeshActor'
+        'CF_PICKUP_HARVEST PASS taken=2 held=2 reed=5'
+        'CF_PICKUP_SIDE PASS visible=1 held=2 reed=5 gained=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-side-gather'
+    }elseif($PatioSupply -eq 'Late'){
+        $done='PatioSpare'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_CHANGE PASS cancel=0 byHand=1 held=2 table=1 reed=4'
+        'CF_PICKUP_SHARED PASS cancel=0 table=2 bag=1 held=0 reed=4 xpGain=2 follow=1 saved=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-spare'
+    }elseif($PatioSupply -eq 'Share'){
+        $done='PatioShared'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_CHANGE PASS cancel=0 byHand=1 held=1 table=1 reed=5'
+        'CF_PICKUP_SHARED PASS cancel=0 table=2 bag=0 held=0 reed=5 xpGain=1 follow=1 saved=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-shared'
+    }elseif($PatioSupply -eq 'Stop'){
+        $done='PatioStopped'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_CHANGE PASS cancel=1 byHand=1 held=1 table=0 reed=5'
+        'CF_PICKUP_SHARED PASS cancel=1 table=0 bag=2 held=0 reed=5 xpGain=1 follow=1 saved=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-stopped'
+    }elseif($PatioSupply -eq 'PickupRules'){
+        $done='PatioRetrieved'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_INVALID PASS read=22 write=3 unchanged=1'
+        'CF_PICKUP_RULES PASS protected=1 rest=1 recall=1 recover=1 duplicate=0 regular=1 bag=1 held=0 reed=6'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-retrieved'
+    }elseif($PatioSupply -eq 'Return'){
+        $done='PatioCollected'
+        'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        'CF_PICKUP_HARVEST PASS taken=2 held=2 reed=5'
+        'CF_PICKUP_ROAD PASS cargo=2 reed=5 table=0 returning=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-collected'
+    }elseif($PatioSupply -eq 'Fulfill'){
+        $done='PatioWoven'
+        'CF_PICKUP_LOAD PASS count=2 returning=1 revision=4'
+        'CF_PICKUP_DROP PASS cargo=0 fiber=2 material=1 follow=1 order=1'
+        'CF_PICKUP_WOVEN PASS stock=4 cargo=0 fiber=0 reed=5 xpGain=3 resting=1 house=10 restored=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-woven'
+    }elseif($PatioSupply -eq 'Brush'){
         $done='PatioBrush'
         'CF_BENCH_OBSTACLE PASS'
         'retained=24'
         'CF_BENCH_SIDE PASS stock=23 bag=1'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-side'
+    }elseif($PatioSupply -eq 'HandScreen'){
+        $done='PatioHand'
+        'CF_HAND_SCREEN PASS interrupted=1 bag=1 reed=8'
+        'CF_GATHER_STOP cause=check allowed=1 held=1'
+        'CF_HAND_STOP PASS bag=1 reed=8 cooled=1 stopped=1'
+        'CF_HAND_AGAIN PASS bag=2 reed=7 visible=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-hand'
     }elseif($PatioSupply -eq 'Gather'){
         $done='PatioWeaving'
         'CF_BENCH_SOURCE PASS weave=0 carry=0 rules=0'
@@ -390,7 +466,16 @@ try {
         if(!$shots.Success){throw '缺少本轮扩建截图目录'}
         $folder=Join-Path $saved ('ExpansionPreview/'+$shots.Groups[1].Value)
         $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
-        if($PatioSupply -eq 'Brush'){$scenes=@('BlockedBrush','ClearBrush')}
+        if($PatioSupply -eq 'Pickup'){$scenes=@('MissingFiber','RiverOrder','Ordered')}
+        elseif($PatioSupply -eq 'Screen'){$scenes=@('Screen','SideGather')}
+        elseif($PatioSupply -eq 'Late'){$scenes=@('HandFiber','WaitingTrip','OneLeft','SpareFiber','TwoHere')}
+        elseif($PatioSupply -eq 'Share'){$scenes=@('HandFiber','WaitingTrip','OneLeft','TwoHere')}
+        elseif($PatioSupply -eq 'Stop'){$scenes=@('HandFiber','WaitingTrip','NewOrder','BothBack')}
+        elseif($PatioSupply -eq 'PickupRules'){$scenes=@('KeepTrip','RestTrip','TakeTrip')}
+        elseif($PatioSupply -eq 'Return'){$scenes=@('FirstFiber','OnRoad')}
+        elseif($PatioSupply -eq 'Fulfill'){$scenes=@('ReadyAgain','SecondWeave','WovenAgain')}
+        elseif($PatioSupply -eq 'Brush'){$scenes=@('BlockedBrush','ClearBrush')}
+        elseif($PatioSupply -eq 'HandScreen'){$scenes=@('HandStopped','HandAgain')}
         elseif($PatioSupply -eq 'Gather'){$scenes=@('Reserved','Weaving')}
         elseif($PatioSupply -eq 'Weave'){$scenes=@('Supply','EastPlan','StockReady','Dispatch')}
         elseif($PatioSupply -eq 'Rules'){$scenes=@('BuilderRest')}
@@ -429,7 +514,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioHeld','PatioBuilderRest','PatioBrush','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioSideGather','PatioSpare','PatioShared','PatioStopped','PatioRetrieved','PatioOne','PatioCollected','PatioWoven','PatioHeld','PatioBuilderRest','PatioBrush','PatioHand','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)

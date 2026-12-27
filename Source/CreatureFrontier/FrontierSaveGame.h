@@ -76,6 +76,9 @@ struct FCreatureSaveRecord
     UPROPERTY() FGuid DeliveryCrateId;
     // 与箱子目标互斥；旧档缺字段时不建立设施回运任务。
     UPROPERTY() FGuid DeliveryWorkshopId;
+    // 单趟野外备料与制作台修订4成对；旧运输订单缺字段，保持原循环。
+    UPROPERTY() FName PickupRecipe;
+    UPROPERTY() int32 PickupLimit=0;
     UPROPERTY() bool bReturningCargo=false;
     UPROPERTY() FName EncounterId;
     UPROPERTY() bool bAlpha = false;
@@ -111,6 +114,7 @@ struct FFacilitySaveRecord
     // 修订 3：只在本单有帮工时写入成对编号。旧程序会拒绝未知修订，不会悄悄丢失返岗约定。
     UPROPERTY() FGuid CraftHelperId;
     UPROPERTY() FGuid CraftReturnPostId;
+    UPROPERTY() FGuid CraftCollectorId;
     UPROPERTY() FName CraftRecipe;
     UPROPERTY() float CraftWork=0;
     // 设施物资独立修订；旧档默认空库存，不从玩家背包复制或补发。

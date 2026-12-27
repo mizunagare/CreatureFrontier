@@ -1,6 +1,7 @@
 #include "WorkStation.h"
 #include "CFPlayerCharacter.h"
 #include "CreatureCharacter.h"
+#include "CompanionCargoComponent.h"
 #include "CraftingCatalog.h"
 #include "InventoryComponent.h"
 #include "ResearchComponent.h"
@@ -12,7 +13,8 @@ bool AWorkStation::ValidateCraft(const FFacilitySaveRecord& Record)
 {
     if(Record.CraftStockRevision>1 || !UInventoryComponent::Validate(Record.CraftStock) ||
         ((Record.CraftStockRevision==0 || Record.Specialty!=EWorkSpecialty::Crafting) && Record.CraftStock.Num()!=0))return false;
-    if(Record.CraftRevision<0 || Record.CraftRevision>3 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
+    if(Record.CraftRevision<0 || Record.CraftRevision>4 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
+    if((Record.CraftRevision==4)!=Record.CraftCollectorId.IsValid())return false;
     if((Record.CraftRevision==3)!=Record.CraftHelperId.IsValid() || (Record.CraftRevision==3)!=Record.CraftReturnPostId.IsValid())return false;
     if(Record.bCraftUsesLocalStock!=(Record.CraftRevision>=2) || (Record.bCraftUsesLocalStock && (Record.CraftStockRevision!=1 || Record.CraftRecipe.IsNone())))return false;
     if(Record.CraftRecipe.IsNone())return Record.CraftWork==0;
@@ -35,6 +37,8 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
     if(!HasAuthority() || IsActorBeingDestroyed() || !bPlayerBuilt || RequiredSpecialty!=EWorkSpecialty::Crafting || !IsValid(Hero) || Hero->GetWorld()!=GetWorld() || Hero->Health<=0 || !Hero->IsBackpackOpen() || UGameplayStatics::IsGamePaused(this) || Hero->GetDistanceTo(this)>300 || Hero->TraceFacility()!=this)return false;
     if(!CraftRecipeId.IsNone())
     {
+        auto* Collector=UCompanionCargoComponent::Collector(this);
+        if(Collector)Collector->Cargo->EndPickup();
         CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();
         bool Returned=false;
         for (TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
@@ -45,13 +49,14 @@ bool AWorkStation::ToggleCraftOrder(ACFPlayerCharacter* Hero,FName Id)
             It->SetActivity(ECreatureActivity::Rest);
         }
         Hero->Feedback=Returned?TEXT("已撤单，原料保留，帮工伙伴返回原运输站"):TEXT("已取消加工委托，未消耗原料；设施物资保留");
+        if(Collector)Hero->Feedback+=Collector->Cargo->Count()?TEXT("\n已停采，靠近伙伴按Z取回资源"):TEXT("\n已停采，伙伴恢复跟随");
         return true;
     }
     const auto* Catalog=UCraftingCatalog::Load();const auto* Recipe=Catalog?Catalog->Find(Id):nullptr;
     if(!Recipe || !Catalog->Validate() || Recipe->Reward!=ERecipeReward::Item){Hero->Feedback=TEXT("伙伴仅能加工物品，研究和装备请自行制作");return false;}
     if(!Hero->Research->Has(Recipe->RequiredResearch)){Hero->Feedback=TEXT("尚未解锁此加工配方");return false;}
     if(!Recipe->CanCraftAt(GetActorLocation())){Hero->Feedback=TEXT("此配方需要初始基地内的制作设施");return false;}
-    CraftRecipeId=Id;CraftWork=0;bCraftUsesLocalStock=true;CraftWorker.Reset();Hero->Feedback=TEXT("已委托：")+Recipe->DisplayName.ToString()+TEXT(" | 从设施库存取料，产物留在设施；关闭C后E派工");return true;
+    CraftRecipeId=Id;CraftWork=0;bCraftUsesLocalStock=true;CraftWorker.Reset();Hero->Feedback=TEXT("已委托：")+Recipe->DisplayName.ToString()+TEXT("\n台内取料和收货 | 关C后E派工");return true;
 }
 
 FString AWorkStation::CraftStatus() const
@@ -97,6 +102,7 @@ bool AWorkStation::WorkCraft(ACreatureCharacter* Pet,ACFPlayerCharacter* Hero,fl
     CraftWorker=Pet;CraftWork=FMath::Min(RequiredCraftWork,CraftWork+Amount);
     if(CraftWork>=RequiredCraftWork && Stock->Transact(Recipe->Inputs,{{Recipe->Output,Recipe->OutputAmount}}))
     {
+        if(auto* Collector=UCompanionCargoComponent::Collector(this))Collector->Cargo->EndPickup();
         Hero->Feedback=TEXT("伙伴加工完成：")+Recipe->DisplayName.ToString()+(bCraftUsesLocalStock?TEXT("，产物已存入制作设施"):TEXT("，产物已放入背包"));
         Hero->RecordCompanionProduction(Pet,Recipe->Output);Pet->AddExperience(1);CraftRecipeId=NAME_None;CraftWork=0;bCraftUsesLocalStock=false;CraftWorker.Reset();
         if(Pet->ResumeTransportAfterCraft())Hero->Feedback+=TEXT("\n帮工结束，已恢复原运输任务");

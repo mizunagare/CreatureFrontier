@@ -24,6 +24,9 @@
 #include "FarmCropComponent.h"
 #include "EngineUtils.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMeshActor.h"
+#include "Engine/StaticMesh.h"
 #include "Kismet/GameplayStatics.h"
 #include "Containers/Ticker.h"
 
@@ -52,7 +55,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
     bool EntranceTrace=false;
     double NextCrateTrace=0;
     bool Courtyard=false,PatioLife=false,Production=false;
-    bool Restoring=false, BenchSupply=false;
+    bool Restoring=false, BenchSupply=false, OneTrip=false;
     FGuid SupplySiteId;
     bool ShiftHeld=false;
     bool Carried=false;
@@ -533,7 +536,7 @@ struct FWorkshopExpansion : FJourneyMovementQA
         auto InitialLayout=HomeLayout::Collect(World);
         if(SupplySiteId.IsValid() && InitialLayout.RemoveAll([this](const auto& R){return R.Id==SupplySiteId;})!=1)
             return Finish(false,TEXT("supply-initial-layout"));
-        if(House.Num()!=9 || Source->Facilities.Num()!=4 || !Bind() || !Ground.IsValid() || !Fence.IsValid() ||
+        if(House.Num()!=(OneTrip?10:9) || Source->Facilities.Num()!=4 || !Bind() || !Ground.IsValid() || !Fence.IsValid() ||
             Fence->FloorId!=GroundId || !HouseMatches(InitialLayout,0))return Finish(false,TEXT("patio-house"));
         OldBench=Craft->GetActorTransform();Bag=Hero->Inventory->GetStacks();Workshop=Craft->CraftInventory->GetStacks();
         InitialFood=Hero->Inventory->Count(EFrontierItem::Food);
@@ -1046,17 +1049,20 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioProductionScenario.inl"
 #include "PatioAssistScenario.inl"
 #include "PatioSupplyScenario.inl"
+#include "PatioPickupScenario.inl"
+#include "PatioPickupChecks.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioSupply>();
+    auto S=MakeShared<FPickupChecks>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
     S->PatioLife=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLife"));
     S->Production=S->PatioLife && FParse::Param(FCommandLine::Get(),TEXT("CFPatioProduce"));
     S->BenchSupply=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupply"));
+    S->OneTrip=S->BenchSupply && FParse::Param(FCommandLine::Get(),TEXT("CFPatioPickup"));
     S->Assist=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioAssist"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
@@ -1067,6 +1073,22 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
     if (!S->Start()) return;
+    if(S->OneTrip)
+    {
+        if(!S->StartPickup())return;
+        if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioPickupRules")))
+            FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickPickupRules();}));
+        else if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioScreen")))
+            FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickBlockedPickup();}));
+        else if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioGap")))
+        {
+            const bool Cancel=FParse::Param(FCommandLine::Get(),TEXT("CFPatioStop"));
+            const bool Late=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLate"));
+            FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S,Cancel,Late](float){return S->TickGap(Cancel,Late);}));
+        }
+        else FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickPickup();}));
+        return;
+    }
     if(S->BenchSupply)
     {
         if(!S->InitSupply())return;
