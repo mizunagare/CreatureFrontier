@@ -1,5 +1,7 @@
 # 帮一单工，回原站送种
 
+接下来可以用下一茬作物养活伙伴，并让它再帮一单编织、把建材送到工地。见[制作台供料与十段试玩](WORKSHOP_CONSTRUCTION.md)。下文保留当时的七段版本。
+
 ## 如何体验
 
 本机试玩目录：`F:\CreatureFrontierBuilds\WorkshopRelief\PatioDemo`。双击任一编号入口，进入地图后按 **F9 → 回车 → Esc**。请先读档再按 F5；每个入口只会覆盖自己的副本。普通新游戏用同级 `Windows\CreatureFrontier.exe`。旧版的五个入口保持不变。

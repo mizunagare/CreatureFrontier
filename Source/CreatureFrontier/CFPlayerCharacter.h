@@ -48,6 +48,8 @@ public:
     void CycleBuilding();
     bool HasDeliverySelection() const { return bDeliverySelection; }
     class AHomeModule* GetDeliveryCrate() const;
+    AWorkStation* GetDeliveryWorkshop() const;
+    AActor* GetConstructionSupply() const;
     FString GetDeliverySelectionStatus() const;
     void DismantleBuilding();
     void CraftCaptureDevice();

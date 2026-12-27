@@ -9,7 +9,7 @@ class CREATUREFRONTIER_API UCompanionConstructionComponent : public UActorCompon
 {
     GENERATED_BODY()
 public:
-    bool Assign(AHomeModule* Site,AHomeModule* Crate,ACFPlayerCharacter* Hero);
+    bool Assign(AHomeModule* Site,AActor* Source,ACFPlayerCharacter* Hero);
     void Cancel();
     AHomeModule* GetSite() const;
     const FString& GetFinishWaitReason() const { return FinishWaitReason; }

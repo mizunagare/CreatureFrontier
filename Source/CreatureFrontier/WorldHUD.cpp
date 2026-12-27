@@ -15,6 +15,7 @@
 #include "BaseBuildingComponent.h"
 #include "WildEncounter.h"
 #include "WorkStation.h"
+#include "ConstructionSupply.h"
 #include "ResourceNode.h"
 #include "ResearchComponent.h"
 #include "StorageInteractionComponent.h"
@@ -37,9 +38,17 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
         {FString::Printf(TEXT("%s | 攻击 %.0f | 距离 %.1f米 | 护甲 %.0f%%"),Player->Equipment->GetState().bSpearEquipped?TEXT("长矛"):TEXT("徒手"),Player->GetPlayerAttackDamage(),Player->GetPlayerMeleeRange()/100,Player->Equipment->GetDamageReduction()*100)},
         {Player->Health<=0?FString(TEXT("已倒下：R 基地复活 | F9 读档")):FString::Printf(TEXT("右键 %s | 共鸣器 %d | 0 切换"),Player->CaptureComponent->UsesResonance()?TEXT("共鸣捕捉"):TEXT("普通捕捉"),Player->Inventory->Count(EFrontierItem::ResonanceDevice)),Yellow},
         {TEXT("F1 帮助 | C 背包 | Tab 队伍 | I 图鉴 | 退出键暂停")}});
-    TArray<FFrontierHUDRow> Feedback={{Player->Feedback,Yellow,Player->HasDeliverySelection()?1:3}};
+    TArray<FFrontierHUDRow> Feedback={{Player->Feedback,Yellow,3}};
     if(Player->HasDeliverySelection())Feedback.Add({Player->GetDeliverySelectionStatus(),Green,2});
-    DrawHUDPanel(Layout.Feedback,Feedback);
+    // 临时帮工会给出两行返岗说明。只在需要时增高面板，给目标区留出原有间隔。
+    FBox2D FeedbackBox=Layout.Feedback;
+    if(Player->HasDeliverySelection())
+    {
+        const float Needed=MeasureHUDRows(Feedback,FeedbackBox.GetSize().X-2*Layout.Padding);
+        FeedbackBox.Max.Y=FMath::Clamp(FeedbackBox.Min.Y+Needed,Layout.Feedback.Max.Y,
+            FMath::Max(Layout.Feedback.Max.Y,Layout.Objective.Min.Y-Layout.Margin));
+    }
+    DrawHUDPanel(FeedbackBox,Feedback);
     auto* Creature=Player->TraceCreature();FString Alert;
     if(Player->Health<=0)Alert=TEXT("已倒下\nR 基地复活 | F9 读取存档");
     else if(Creature && Creature->bAlpha && Creature->Disposition!=ECreatureDisposition::Tamed && Creature->AlphaWindup>0)Alert=FString::Printf(TEXT("首领震地即将释放 %.1f秒\n请闪避或寻找掩体！"),Creature->AlphaWindup);
@@ -141,11 +150,14 @@ void ACFHUD::DrawWorldHUD(ACFPlayerCharacter* Player)
                 Rows.Add({FString::Printf(TEXT("台内种子 %d | 派伙伴到运输站送种"),Site->CraftInventory->Count(EFrontierItem::Seeds)),Green,1});
             Rows.Add({Site->CraftStatus(),Green,3});
             Rows.Add({TransportReach::Describe(GetWorld(),Site->GetActorLocation()),Yellow,2});
+            const auto Supply=FConstructionSupply::Inspect(Site);
+            Rows.Add({FString::Printf(TEXT("%s | 施工可用%d | 委托留%d"),
+                Player->GetDeliveryWorkshop()==Site?TEXT("已选料源"):TEXT("V选料源／收货"),Supply.Available(),Supply.Reserved),Yellow,2});
             if (Site->GetCraftHelper())
                 Rows.Add({TEXT("帮工中 | 完工或撤单后回原运输站\nF 召回帮工伙伴并取消返岗"),Green,2});
             else if (Site->bCraftUsesLocalStock)
-                Rows.Add({TEXT("L 单选空闲运输伙伴，Shift+E 帮工\n做完这单回原站 | V 选采集收货点"),Yellow,2});
-            else Rows.Add({TEXT("V 选择采集收货点，再瞄资源按E派工\n收货存入此设施；施工仍需选材料箱"),Yellow,2});
+                Rows.Add({TEXT("L 单选空闲运输伙伴，Shift+E 帮工\n做完这单回原站"),Yellow,2});
+            else Rows.Add({TEXT("选定后瞄准工地或资源点按E派工"),Yellow,2});
         }
         Rows.Add({TEXT("E 指派工作 | T 休息后续工 | F 跟随/取消"),Yellow,2});
     }

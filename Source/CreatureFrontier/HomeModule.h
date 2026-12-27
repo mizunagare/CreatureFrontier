@@ -29,6 +29,8 @@ public:
     UPROPERTY() uint8 DoorState=0;
     UPROPERTY() bool bUnderConstruction=false;
     UPROPERTY() FGuid ConstructionCrateId;
+    UPROPERTY() uint8 ConstructionSourceKind=0;
+    void ClearConstructionSource() { ConstructionCrateId.Invalidate(); ConstructionSourceKind=0; }
     UPROPERTY() float ConstructionWork=0;
     // 原位改建保留原墙定义和历史支付成本；完工或取消前不撤销旧墙承重。
     UPROPERTY() TObjectPtr<UHomeModuleDefinition> ConstructionOriginalDefinition;

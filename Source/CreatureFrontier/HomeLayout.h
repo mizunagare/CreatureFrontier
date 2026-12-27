@@ -14,7 +14,9 @@ struct FHomeModuleRecord
     UPROPERTY() TMap<EFrontierItem,int32> StoredItems;
     UPROPERTY() uint8 DoorState=0;
     UPROPERTY() bool bUnderConstruction=false;
+    // 保留旧档的料源编号。0 为材料箱（含未派工），1 为明确指定的自建制作台。
     UPROPERTY() FGuid ConstructionCrateId;
+    UPROPERTY() uint8 ConstructionSourceKind=0;
     UPROPERTY() float ConstructionWork=0;
     UPROPERTY() TSoftObjectPtr<UHomeModuleDefinition> ConstructionOriginalDefinition;
     UPROPERTY() TSoftObjectPtr<UHomeModuleDefinition> Definition;

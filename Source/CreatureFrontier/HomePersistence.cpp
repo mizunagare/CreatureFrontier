@@ -1,6 +1,7 @@
 #include "HomePersistence.h"
 #include "HomeModule.h"
 #include "HomeLayout.h"
+#include "ConstructionSupply.h"
 #include "FrontierSaveGame.h"
 #include "EngineUtils.h"
 #include "ResearchComponent.h"
@@ -43,12 +44,12 @@ bool FHomeRestoreTransaction::Stage(UFrontierSaveGame* Save)
     if(Save->FormatVersion<18) Save->HomeModules.Reset();
     if(Save->HomeModules.Num()>128) return false;
     for(auto& Record:Save->HomeModules) if(!Record.Definition.LoadSynchronous()) return false;
+    if(!FConstructionSupply::ValidSources(*Save))return false;
     for(auto& Record:Save->HomeModules)
     {
         if(!Record.ConstructionOriginalDefinition.IsNull() && (Save->FormatVersion<36 || !Record.ConstructionOriginalDefinition.LoadSynchronous()))return false;
         if(auto* Original=Record.ConstructionOriginalDefinition.Get();Original && !UResearchComponent::Meets(Save->Research,Original->RequiredResearch))return false;
         if(Save->FormatVersion<35 && (Record.bUnderConstruction || Record.ConstructionCrateId.IsValid() || Record.ConstructionWork!=0))return false;
-        if(Record.ConstructionCrateId.IsValid() && !Save->HomeModules.ContainsByPredicate([&](const FHomeModuleRecord& Source){return Source.Id==Record.ConstructionCrateId && Source.Definition.Get() && Source.Definition.Get()->Kind==EHomeModuleKind::Storage && !Source.bUnderConstruction;}))return false;
         const auto Kind=Record.Definition.Get()->Kind;
         if(Save->FormatVersion<38 && Record.bUnderConstruction && Kind==EHomeModuleKind::Stairs)return false;
         if(Save->FormatVersion<37 && Record.bUnderConstruction && (Kind==EHomeModuleKind::Floor || Kind==EHomeModuleKind::Roof))return false;
@@ -109,6 +110,7 @@ bool FHomeRestoreTransaction::Stage(UFrontierSaveGame* Save)
         Module->PaidMaterials=Record.PaidMaterials;
         Module->PaidExtraItems=Record.PaidExtraItems;
         Module->bUnderConstruction=Record.bUnderConstruction;Module->ConstructionCrateId=Record.ConstructionCrateId;Module->ConstructionWork=Record.ConstructionWork;
+        Module->ConstructionSourceKind=Record.ConstructionSourceKind;
         Module->ConstructionOriginalDefinition=Record.ConstructionOriginalDefinition.Get();
         Module->DoorState=Record.DoorState;
         Module->bStaged=true; Module->SetActorEnableCollision(false); Module->FinishSpawning(Record.Transform); Staged.Add(Module);

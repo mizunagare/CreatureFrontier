@@ -9,6 +9,7 @@
 #include "GameFramework/Character.h"
 #include "Components/CapsuleComponent.h"
 #include "HomeLayout.h"
+#include "ConstructionSupply.h"
 #include "CreatureCharacter.h"
 #include "CompanionConstructionComponent.h"
 #include "CompanionCargoComponent.h"
@@ -184,29 +185,32 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
     const bool High=GetKind()==EHomeModuleKind::Roof || (GetKind()==EHomeModuleKind::Floor && FloorId.IsValid());
     const TCHAR* Cancel=ConstructionOriginalDefinition?TEXT("旧墙仍承重 | X取消恢复旧墙并退料"):
         GetKind()==EHomeModuleKind::Floor?TEXT("未完工不承重 | F取消任务 | X取消并退料"):GetKind()==EHomeModuleKind::Stairs?TEXT("未完工不能通行 | F取消任务 | X取消并退料"):High?TEXT("从下层施工 | F取消任务 | X取消并退料"):TEXT("F取消伙伴任务 | X取消施工并退回已交材料");
-    const ACreatureCharacter* Worker=nullptr;const AHomeModule* Crate=nullptr;
+    const ACreatureCharacter* Worker=nullptr;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(It->Construction->GetSite()==this){Worker=*It;break;}
-    for(TActorIterator<AHomeModule> It(GetWorld());It;++It)if(It->PersistentId==ConstructionCrateId && !It->IsActorBeingDestroyed() && !It->bPreview && !It->bStaged && It->GetKind()==EHomeModuleKind::Storage){Crate=*It;break;}
-    const int32 Stock=Crate?Crate->StorageInventory->Count(EFrontierItem::Material):0;
+    const auto Supply=FConstructionSupply::Resolve(*this);
+    const int32 Stock=Supply.Available();
+    const bool FromBench=Supply.Kind==FConstructionSupply::WorkshopKind;
     FString State=TEXT("尚未派工"),Action;
-    // 提示只读取真实任务、携物、需求与箱内库存，不维护另一套施工状态。
+    // 提示只读取真实任务、携物、需求与料源库存，不维护另一套施工状态。
     if(!Worker)
     {
-        const auto* Selected=Viewer?Viewer->GetDeliveryCrate():nullptr;
-        if(Selected && Definition)
+        const auto Selected=FConstructionSupply::Inspect(Viewer?Viewer->GetConstructionSupply():nullptr);
+        if(Selected.Actor && Definition)
         {
-            const int32 Available=Selected->StorageInventory->Count(EFrontierItem::Material);
+            const int32 Available=Selected.Available();
             const int32 Short=FMath::Max(0,Definition->MaterialCost-StorageInventory->Count(EFrontierItem::Material)-Available);
-            State+=Short?FString::Printf(TEXT(" | 所选箱还差%d份材料"),Short):TEXT(" | 所选箱备料充足");
+            if(Selected.Kind==FConstructionSupply::WorkshopKind)
+                State+=Short?FString::Printf(TEXT(" | 所选台还差%d份材料"),Short):TEXT(" | 所选台备料充足");
+            else State+=Short?FString::Printf(TEXT(" | 所选箱还差%d份材料"),Short):TEXT(" | 所选箱备料充足");
             Action=High?TEXT("瞄准下层料盘按E派工"):TEXT("瞄准此处按E派工");
         }
-        else Action=High?TEXT("V选料箱，再瞄下层料盘按E派工"):TEXT("瞄准料箱按V，再瞄此处按E派工");
+        else Action=High?TEXT("V选箱或制作台，再瞄下层料盘按E派工"):TEXT("瞄准料箱按V（也可选制作台），工地E派工");
     }
     else
     {
-        if(Worker->FeedingSite.IsValid()){State=TEXT("伙伴进食中，保留施工任务");Action=TEXT("可向原箱补料，无需重新派工");}
+        if(Worker->FeedingSite.IsValid()){State=TEXT("伙伴进食中，保留施工任务");Action=FromBench?TEXT("可向制作台补料，无需重新派工"):TEXT("可向原箱补料，无需重新派工");}
         else if(Worker->Activity==ECreatureActivity::Rest){State=TEXT("伙伴休息中，满足需求后复工");Action=TEXT("J喂食 | P治疗 | 原任务保留");}
-        else if(Worker->Cargo->Count()>0){State=FString::Printf(TEXT("伙伴携料%d | 箱内材料%d"),Worker->Cargo->Count(),Stock);Action=TEXT("等待伙伴实际交付材料");}
+        else if(Worker->Cargo->Count()>0){State=FromBench?FString::Printf(TEXT("伙伴携料%d | 制作台可用%d"),Worker->Cargo->Count(),Stock):FString::Printf(TEXT("伙伴携料%d | 箱内材料%d"),Worker->Cargo->Count(),Stock);Action=TEXT("等待伙伴实际交付材料");}
         else if(ConstructionWork>=6 && !Worker->Construction->GetFinishWaitReason().IsEmpty())
         {
             State=TEXT("等待完工 | 已停工，条件满足后自动完成");
@@ -214,7 +218,14 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
         }
         else if(Definition && StorageInventory->Count(EFrontierItem::Material)>=Definition->MaterialCost)
         {State=Worker->Construction->IsWorking()?TEXT("伙伴正在施工"):TEXT("材料已齐，等待施工站位");Action=TEXT("无需补料，保持工地净空");}
-        else if(!Crate){State=TEXT("未指定有效料箱");Action=TEXT("瞄准新箱V，再瞄工地E改派");}
+        else if(!Supply.Actor){State=TEXT("未指定有效料源");Action=TEXT("V选箱或制作台，再瞄工地E改派");}
+        else if(FromBench)
+        {
+            State=Stock?FString::Printf(TEXT("制作台可用%d | 委托留%d"),Stock,Supply.Reserved):
+                FString::Printf(TEXT("缺料等待 | 制作台可用0，委托留%d"),Supply.Reserved);
+            Action=Stock?TEXT("等待伙伴取料，请留出通路"):Supply.Reserved?
+                TEXT("瞄准原台按C，再E补料或Shift+回车撤单"):TEXT("瞄准原台按C再按E补料，自动继续");
+        }
         else if(Definition && StorageInventory->Count(EFrontierItem::Material)<Definition->MaterialCost && Stock==0){State=TEXT("缺料等待 | 原箱材料0");Action=TEXT("E开原箱存材料，自动继续");}
         else {State=FString::Printf(TEXT("施工任务进行中 | 箱内材料%d"),Stock);Action=TEXT("等待伙伴靠近，保持工地净空");}
     }

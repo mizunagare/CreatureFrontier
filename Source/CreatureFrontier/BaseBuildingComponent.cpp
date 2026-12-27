@@ -1,5 +1,5 @@
 #include "BaseBuildingComponent.h"
-#include "TransportReach.h"
+#include "ConstructionSupply.h"
 #include "FrontierChinese.h"
 #include "CraftingCatalog.h"
 #include "FarmCropComponent.h"
@@ -244,6 +244,11 @@ bool UBaseBuildingComponent::DismantleStation(AWorkStation* Station)
 {
     auto* Hero = Cast<ACFPlayerCharacter>(GetOwner());
     if (!Hero || !Hero->HasAuthority() || Hero->Health <= 0 || !IsValid(Station) || !Station->bPlayerBuilt || Hero->GetDistanceTo(Station) > 600) return false;
+    if(Station->RequiredSpecialty==EWorkSpecialty::Crafting)
+        for(TActorIterator<AHomeModule> It(GetWorld());It;++It)
+            if(It->bUnderConstruction && !It->bPreview && !It->bStaged &&
+                It->ConstructionSourceKind==FConstructionSupply::WorkshopKind && It->ConstructionCrateId==Station->PersistentId)
+            {Hero->Feedback=TEXT("制作台仍在供料，请先召回工人或换料源");return false;}
     const int32 Refund = GetCost(Station->RequiredSpecialty)/2;
     for(const auto& Stack:Station->CraftInventory->GetStacks())if(Stack.Value>0){Hero->Feedback=TEXT("拆除前请取出制作设施里的原料和产物");return false;}
     if (Station->StoredFood > 0) { Hero->Feedback = TEXT("拆除前请按O取出设施里的食物"); return false; }

@@ -10,6 +10,7 @@
 #include "CreatureDefinition.h"
 #include "CompanionCargoComponent.h"
 #include "CompanionConstructionComponent.h"
+#include "ConstructionSupply.h"
 #include "FrontierSaveGame.h"
 #include "HomeModule.h"
 #include "InventoryComponent.h"
@@ -51,7 +52,8 @@ struct FWorkshopExpansion : FJourneyMovementQA
     bool EntranceTrace=false;
     double NextCrateTrace=0;
     bool Courtyard=false,PatioLife=false,Production=false;
-    bool Restoring=false;
+    bool Restoring=false, BenchSupply=false;
+    FGuid SupplySiteId;
     bool ShiftHeld=false;
     bool Carried=false;
     TWeakObjectPtr<AHomeModule> Ground,Fence;
@@ -528,8 +530,11 @@ struct FWorkshopExpansion : FJourneyMovementQA
             if(R.Definition.Get()->Kind==EHomeModuleKind::Floor && R.Transform.GetLocation().Equals(GroundPosition(),.1))GroundId=R.Id;
             if(R.Definition.Get()->Kind==EHomeModuleKind::Fence && R.Transform.GetLocation().Equals(FencePosition(),.1))FenceId=R.Id;
         }
+        auto InitialLayout=HomeLayout::Collect(World);
+        if(SupplySiteId.IsValid() && InitialLayout.RemoveAll([this](const auto& R){return R.Id==SupplySiteId;})!=1)
+            return Finish(false,TEXT("supply-initial-layout"));
         if(House.Num()!=9 || Source->Facilities.Num()!=4 || !Bind() || !Ground.IsValid() || !Fence.IsValid() ||
-            Fence->FloorId!=GroundId || !HouseMatches(HomeLayout::Collect(World),0))return Finish(false,TEXT("patio-house"));
+            Fence->FloorId!=GroundId || !HouseMatches(InitialLayout,0))return Finish(false,TEXT("patio-house"));
         OldBench=Craft->GetActorTransform();Bag=Hero->Inventory->GetStacks();Workshop=Craft->CraftInventory->GetStacks();
         InitialFood=Hero->Inventory->Count(EFrontierItem::Food);
         if (FParse::Param(FCommandLine::Get(),TEXT("CFRenovationTrace")))
@@ -575,14 +580,15 @@ struct FWorkshopExpansion : FJourneyMovementQA
         return Regions==3 && Craft->PersistentId==CraftId && Ground.IsValid() && Fence.IsValid();
     }
 
-    bool QueueSeeds()
+    bool QueueSeeds(){return QueueTableOrder(TEXT("PlantingSeeds"));}
+    bool QueueTableOrder(FName Id)
     {
         const auto* Catalog=UCraftingCatalog::Load();
-        const int32 Index=Catalog?Catalog->Recipes.IndexOfByPredicate([](const FFrontierRecipe& Recipe){return Recipe.Id==TEXT("PlantingSeeds");}):INDEX_NONE;
+        const int32 Index=Catalog?Catalog->Recipes.IndexOfByPredicate([Id](const FFrontierRecipe& Recipe){return Recipe.Id==Id;}):INDEX_NONE;
         Face(Craft->GetActorLocation()+FVector(0,-35,25));
         if(Index<0 || Hero->TraceFacility()!=Craft.Get() || !CFInputQA::Press(Hero,EKeys::C) || !Hero->IsBackpackOpen())return false;
         for(int32 I=0;I<Index;++I)if(!CFInputQA::Press(Hero,EKeys::Down))return false;
-        return CFInputQA::ShiftPress(Hero,EKeys::Enter) && Craft->bCraftUsesLocalStock && Craft->CraftRecipeId==TEXT("PlantingSeeds") &&
+        return CFInputQA::ShiftPress(Hero,EKeys::Enter) && Craft->bCraftUsesLocalStock && Craft->CraftRecipeId==Id &&
             CFInputQA::Press(Hero,EKeys::C) && !Hero->IsBackpackOpen();
     }
 
@@ -763,6 +769,19 @@ struct FWorkshopExpansion : FJourneyMovementQA
         if(!Source || Source->FormatVersion!=FrontierCurrentSaveVersion || !(Quick?LoadQuickSlot():Hero->LoadProgress(Slot)))
             return Finish(false,TEXT("source-load"));
         House=Source->HomeModules;
+        if(BenchSupply && FParse::Param(FCommandLine::Get(),TEXT("CFPatioLoad")))
+        {
+            const int32 DepositedCount=FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupplyWait"))?3:0;
+            const int32 Index=House.IndexOfByPredicate([DepositedCount](const FHomeModuleRecord& R)
+            {
+                return R.bUnderConstruction && R.Definition.Get() && R.Definition->Kind==EHomeModuleKind::Fence &&
+                    R.ConstructionSourceKind==FConstructionSupply::WorkshopKind && R.ConstructionCrateId.IsValid() &&
+                    R.PaidMaterials==0 && R.StoredItems.FindRef(Material)==DepositedCount && R.ConstructionWork==0;
+            });
+            if(Index==INDEX_NONE)return Finish(false,TEXT("supply-missing-frame"));
+            SupplySiteId=House[Index].Id;
+            House.RemoveAt(Index);
+        }
         if(Restoring)
         {
             // 只把指定位置尚未交料的唯一地面工地从原屋基线分离，不能忽略其他新增模块。
@@ -1026,16 +1045,18 @@ struct FWorkshopExpansion : FJourneyMovementQA
 
 #include "PatioProductionScenario.inl"
 #include "PatioAssistScenario.inl"
+#include "PatioSupplyScenario.inl"
 }
 
 void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioAssist>();
+    auto S=MakeShared<FPatioSupply>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
     S->PatioLife=FParse::Param(FCommandLine::Get(),TEXT("CFPatioLife"));
     S->Production=S->PatioLife && FParse::Param(FCommandLine::Get(),TEXT("CFPatioProduce"));
+    S->BenchSupply=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioSupply"));
     S->Assist=S->Production && FParse::Param(FCommandLine::Get(),TEXT("CFPatioAssist"));
     S->Restoring=S->Courtyard && FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyardResume"));
     S->Preview=FParse::Param(FCommandLine::Get(),TEXT("CFExpansionPreview"));
@@ -1046,6 +1067,12 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
     if (!S->Start()) return;
+    if(S->BenchSupply)
+    {
+        if(!S->InitSupply())return;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([S](float){return S->TickSupply();}));
+        return;
+    }
     if (S->Assist)
     {
         if (!S->InitAssist()) return;

@@ -1,4 +1,5 @@
 #include "HomeLayout.h"
+#include "ConstructionSupply.h"
 #include "HomeModule.h"
 #include "BaseBuildingComponent.h"
 #include "EngineUtils.h"
@@ -47,6 +48,8 @@ bool HomeLayout::IsCanonical(const FHomeModuleRecord& Record)
     const FVector Position=Record.Transform.GetLocation(); const auto Rotation=Record.Transform.Rotator();
     for(const auto& Cost:Record.PaidExtraItems) if(Cost.Key==EFrontierItem::Material || Cost.Key>=EFrontierItem::Count || Cost.Value<=0 || Cost.Value>999) return false;
     if(!UInventoryComponent::Validate(Record.StoredItems))return false;
+    if(Record.ConstructionSourceKind>FConstructionSupply::WorkshopKind ||
+        (Record.ConstructionSourceKind==FConstructionSupply::WorkshopKind && !Record.ConstructionCrateId.IsValid()))return false;
     if(Record.bUnderConstruction)
     {
         if(Definition->Kind==EHomeModuleKind::Door && Record.DoorState!=1)return false;
@@ -162,6 +165,7 @@ TArray<FHomeModuleRecord> HomeLayout::Collect(UWorld* World)
         Result.Last().DoorState=It->DoorState;
         Result.Last().bUnderConstruction=It->bUnderConstruction;
         Result.Last().ConstructionCrateId=It->ConstructionCrateId;
+        Result.Last().ConstructionSourceKind=It->ConstructionSourceKind;
         Result.Last().ConstructionWork=It->ConstructionWork;
         Result.Last().ConstructionOriginalDefinition=It->ConstructionOriginalDefinition.Get();
     }

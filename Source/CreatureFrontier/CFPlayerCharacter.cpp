@@ -25,6 +25,7 @@
 #include "ResourcePersistence.h"
 #include "HomeBuildingComponent.h"
 #include "HomeLayout.h"
+#include "ConstructionSupply.h"
 #include "HomePersistence.h"
 #include "StorageInteractionComponent.h"
 #include "CompanionCargoComponent.h"
@@ -58,6 +59,17 @@ AHomeModule* ACFPlayerCharacter::GetDeliveryCrate() const
     auto* Crate=DeliverySelection.Get();
     return bDeliverySelection && IsValid(Crate) && !Crate->IsActorBeingDestroyed() && !Crate->bPreview && !Crate->bStaged && Crate->GetKind()==EHomeModuleKind::Storage?Crate:nullptr;
 }
+AWorkStation* ACFPlayerCharacter::GetDeliveryWorkshop() const
+{
+    auto* Bench=DeliveryWorkshopSelection.Get();
+    return bDeliverySelection && IsValid(Bench) && !Bench->IsActorBeingDestroyed() && Bench->PersistentId.IsValid() &&
+        Bench->bPlayerBuilt && Bench->RequiredSpecialty==EWorkSpecialty::Crafting?Bench:nullptr;
+}
+AActor* ACFPlayerCharacter::GetConstructionSupply() const
+{
+    if(auto* Box=GetDeliveryCrate())return Box;
+    return GetDeliveryWorkshop();
+}
 FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
 {
     if(!bDeliverySelection)return FString();
@@ -66,9 +78,13 @@ FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
         const TCHAR* Next=Building->IsActive()?TEXT("B退出建造后，瞄准工地按E派工"):TEXT("工地E派工 | 对空V清除");
         return FString::Printf(TEXT("已选料箱：材料%d\n%s"),Crate->StorageInventory->Count(EFrontierItem::Material),Next);
     }
-    if(const auto* Workshop=DeliveryWorkshopSelection.Get();IsValid(Workshop) && !Workshop->IsActorBeingDestroyed())
-        return TEXT("已选制作设施收货\n资源点E派工 | 对空V清除");
-    return TEXT("所选料箱已失效\n瞄准其他箱子按V重选");
+    if(auto* Workshop=GetDeliveryWorkshop())
+    {
+        const auto Supply=FConstructionSupply::Inspect(Workshop);
+        const TCHAR* Next=Building->IsActive()?TEXT("B退出建造后，瞄准工地按E派工"):TEXT("工地或资源点E派工 | 对空V清除");
+        return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n%s"),Supply.Available(),Supply.Reserved,Next);
+    }
+    return TEXT("所选料源已失效\n瞄准箱子或制作台按V重选");
 }
 void ACFPlayerCharacter::CycleBuilding()
 {
@@ -84,7 +100,7 @@ void ACFPlayerCharacter::CycleBuilding()
     {
         DeliverySelection.Reset(); DeliveryWorkshopSelection=Workshop; bDeliverySelection=true; int32 Applied=0;
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(IsCommandTarget(*It) && It->Cargo->AssignWorkshop(Workshop,this))++Applied;
-        Feedback=FString::Printf(TEXT("已选制作设施收货 | 已关联%d项资源工作 | 施工仍需选材料箱"),Applied);
+        Feedback=FString::Printf(TEXT("已选制作台供料和收货 | 已关联%d项资源工作"),Applied);
     }
     else { DeliverySelection.Reset(); DeliveryWorkshopSelection.Reset(); bDeliverySelection=false; Feedback=TEXT("后续采集直接放入背包；F 取消已有运输工作"); }
 }
@@ -232,6 +248,8 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
         }
     if (!AWorkStation::ValidateCraftReliefs(*Save))
     { Feedback=TEXT("保存失败：帮工或返岗记录异常，原存档未覆盖"); return false; }
+    if(!FConstructionSupply::ValidSources(*Save))
+    { Feedback=TEXT("保存失败：施工任务或料源异常，原存档未覆盖");return false; }
     const bool bSaved = UGameplayStatics::SaveGameToSlot(Save, Slot, 0);
     Feedback = bSaved ? TEXT("保存成功，F9 读档") : TEXT("保存失败");
     return bSaved;
@@ -347,18 +365,12 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
         { Feedback=TEXT("野外工作目标无效，世界未改变"); return false; }
     }
     FHomeRestoreTransaction HomeRestore(GetWorld());
-    if(!HomeRestore.Stage(Save)) { Feedback=TEXT("房屋结构或室内设施支撑无效，世界未改变"); return false; }
-    TSet<FGuid> ConstructionWorkers;
+    if(!HomeRestore.Stage(Save)) { Feedback=TEXT("房屋结构、设施支撑或施工任务无效，世界未改变"); return false; }
+    // 工人与工地的唯一性、任务和数量已由 Stage 内的共用快照校验覆盖；再确认实体已准备好。
     for(const auto& Record:Save->Creatures)if(Record.ConstructionModuleId.IsValid())
     {
         const auto* Site=HomeRestore.Find(Record.ConstructionModuleId);
-        bool Valid=Save->FormatVersion>=35 && Site && Site->bUnderConstruction && Record.bOwned && Record.Disposition==ECreatureDisposition::Tamed && Record.Health>0 &&
-            !Record.WorkSiteId.IsValid() && Record.WorkSiteName.IsNone() && !Record.FieldResourceId.IsValid() && !Record.DeliveryCrateId.IsValid() && !Record.DeliveryWorkshopId.IsValid() && !Record.bReturningCargo && Record.CarriedFood==0 &&
-            (Record.Activity==ECreatureActivity::Work || (Record.Activity==ECreatureActivity::Rest && Record.bResumeWorkAfterRest)) && !ConstructionWorkers.Contains(Record.ConstructionModuleId);
-        for(const auto& Item:Record.CargoItems)Valid &= Item.Key==EFrontierItem::Material;
-        if(Site)Valid &= Record.CargoItems.FindRef(EFrontierItem::Material)<=Site->Definition->MaterialCost-Site->StorageInventory->Count(EFrontierItem::Material);
-        if(!Valid){Feedback=TEXT("施工任务或携带建材无效，世界未改变");return false;}
-        ConstructionWorkers.Add(Record.ConstructionModuleId);
+        if(!Site || !Site->bUnderConstruction){Feedback=TEXT("施工目标无效，世界未改变");return false;}
     }
     for(const auto& Record:Save->Creatures)
         if(!UCompanionCargoComponent::ValidateSnapshot(Record,HomeRestore.Find(Record.DeliveryCrateId),
@@ -664,10 +676,11 @@ void ACFPlayerCharacter::CommandWork()
     }
     if(auto* ConstructionSite=AHomeModule::TraceConstruction(this))
     {
-        if(!GetDeliveryCrate()){Feedback=TEXT("尚未派工：先瞄准材料箱按V，再瞄工地按E");return;}
-        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(IsCommandTarget(*It) && It->Construction->Assign(ConstructionSite,DeliverySelection.Get(),this))
-        {Feedback=TEXT("已派工 | 缺料时补原箱 | F取消");return;}
-        Feedback=TEXT("未派工：需存活且无其他携物的伙伴；每处限一位工人");return;
+        auto* Source=GetConstructionSupply();
+        if(!Source){Feedback=TEXT("尚未派工：瞄准箱子或制作台按V，再瞄工地按E");return;}
+        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(IsCommandTarget(*It) && It->Construction->Assign(ConstructionSite,Source,this))
+        {Feedback=GetDeliveryWorkshop()?TEXT("已派工 | 制作台供料，保留委托所需材料"):TEXT("已派工 | 缺料时补原箱 | F取消");return;}
+        Feedback=TEXT("未派工：每处一位工人，需存活且空手换料源");return;
     }
     if(Storage->TryOpenAimed()) return;
     if(auto* Door=AHomeModule::TraceDoor(this)){Door->ToggleDoor(this);return;}
@@ -676,9 +689,8 @@ void ACFPlayerCharacter::CommandWork()
     GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,Params);
     if(auto* Node=Cast<AResourceNode>(Hit.GetActor()))
     {
-        auto* Crate=GetDeliveryCrate(); auto* Workshop=DeliveryWorkshopSelection.Get();
-        const bool ValidWorkshop=IsValid(Workshop) && !Workshop->IsActorBeingDestroyed() && Workshop->bPlayerBuilt && Workshop->PersistentId.IsValid() && Workshop->RequiredSpecialty==EWorkSpecialty::Crafting;
-        if(bDeliverySelection && !Crate && !ValidWorkshop) { Feedback=TEXT("所选收货目标已失效，按V清除或重选"); return; }
+        auto* Crate=GetDeliveryCrate(); auto* Workshop=GetDeliveryWorkshop();
+        if(bDeliverySelection && !Crate && !Workshop) { Feedback=TEXT("所选收货目标已失效，按V清除或重选"); return; }
         int32 Assigned=0;
         for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
             if(IsCommandTarget(*It) && (!bDeliverySelection || It->CarriedFood==0) && It->AssignFieldResource(Node))

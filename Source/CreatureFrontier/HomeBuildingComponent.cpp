@@ -1,4 +1,7 @@
 #include "HomeBuildingComponent.h"
+#include "ConstructionSupply.h"
+#include "CreatureCharacter.h"
+#include "CompanionConstructionComponent.h"
 #include "HomeModule.h"
 #include "HomeLayout.h"
 #include "CFPlayerCharacter.h"
@@ -126,8 +129,8 @@ AHomeModule* UHomeBuildingComponent::QueueAt(const FTransform& Transform,FGuid F
     if(!ValidatePlacement(Transform,FloorId,Reason,true)){if(Hero)Hero->Feedback=Reason;return nullptr;}
     auto* Module=GetWorld()->SpawnActorDeferred<AHomeModule>(AHomeModule::StaticClass(),Transform,nullptr,nullptr,ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
     if(!Module)return nullptr;Module->Definition=UHomeModuleDefinition::LoadDefault(Selected);Module->PersistentId=FGuid::NewGuid();Module->FloorId=FloorId;Module->bUnderConstruction=true;Module->DoorState=Selected==EHomeModuleKind::Door?1:0;Module->FinishSpawning(Transform);
-    Hero->Feedback=Hero->GetDeliveryCrate()?TEXT("已放施工架，退出建造后瞄准工地按E派工"):
-        TEXT("已放施工架，未扣料。退出建造后V选料箱，瞄准工地按E派工");
+    Hero->Feedback=Hero->GetConstructionSupply()?TEXT("已放施工架，退出建造后瞄准工地按E派工"):
+        TEXT("已放施工架，未扣料。退出后V选箱或制作台，工地E派工");
     return Module;
 }
 bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* WaitReason)
@@ -156,7 +159,7 @@ bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* W
     }
     if(!Module->StorageInventory->Consume(EFrontierItem::Material,Module->Definition->MaterialCost)){Hero->Inventory->Restore(Before);return false;}
     Module->ConstructionOriginalDefinition=nullptr;
-    Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ConstructionCrateId.Invalidate();Module->OnConstruction(Module->GetActorTransform());
+    Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ClearConstructionSource();Module->OnConstruction(Module->GetActorTransform());
     Hero->Feedback=FString::Printf(TEXT("%s已完工，消耗%d份材料"),*Module->Definition->DisplayName.ToString(),Module->PaidMaterials);
     return true;
 }
@@ -168,16 +171,30 @@ bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
     {
         const int32 Supplied=Module->StorageInventory->Count(EFrontierItem::Material);
         if(Supplied>0 && !Module->StorageInventory->TransferTo(Hero->Inventory,{{EFrontierItem::Material,Supplied}})){Hero->Feedback=TEXT("请腾出背包空间接收全部已交施工材料");return false;}
-        if(Module->ConstructionOriginalDefinition)
+        // 退款成功才结束这处任务，不能让下一帧把主动取消误报成工作目标丢失。
+        int32 InTransit=0;
+        for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+        {
+            if(It->Construction->GetSite()!=Module)continue;
+            InTransit+=It->CargoInventory->Count(EFrontierItem::Material);
+            It->Construction->Cancel();
+            It->bResumeWorkAfterRest=false;
+            if(It->Activity==ECreatureActivity::Work && It->Health>0)It->SetActivity(ECreatureActivity::Follow);
+        }
+        const bool Reverting=Module->ConstructionOriginalDefinition!=nullptr;
+        if(Reverting)
         {
             Module->Definition=Module->ConstructionOriginalDefinition;Module->ConstructionOriginalDefinition=nullptr;
-            Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ConstructionCrateId.Invalidate();Module->OnConstruction(Module->GetActorTransform());
-            Hero->Feedback=TEXT("已取消改建并恢复原墙，已交材料全部退回；伙伴携物仍保留，可按Z取回");return true;
+            Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ClearConstructionSource();Module->OnConstruction(Module->GetActorTransform());
         }
-        Module->Destroy();Hero->Feedback=TEXT("已取消施工，已交材料全部退回；伙伴尚未交出的携带物仍保留，可按Z取回");return true;
+        else Module->Destroy();
+        Hero->Feedback=FString::Printf(TEXT("%s，已退回%d份材料"),
+            Reverting?TEXT("已取消改建并恢复原墙"):TEXT("已取消施工"),Supplied);
+        if(InTransit)Hero->Feedback+=FString::Printf(TEXT("\n伙伴仍携带%d份，瞄准伙伴按Z取回"),InTransit);
+        return true;
     }
-    for(TActorIterator<AHomeModule> It(GetWorld());It;++It)if(It->bUnderConstruction && It->ConstructionCrateId==Module->PersistentId)
-    {Hero->Feedback=TEXT("该箱仍是施工料源，请先取消施工或重新指定材料箱");return false;}
+    for(TActorIterator<AHomeModule> It(GetWorld());It;++It)if(It->bUnderConstruction && It->ConstructionSourceKind==FConstructionSupply::CrateKind && It->ConstructionCrateId==Module->PersistentId)
+    {Hero->Feedback=TEXT("该箱仍是施工料源，请先取消施工或换料源");return false;}
     if(Module->GetKind()==EHomeModuleKind::Stairs)
         for(TActorIterator<ACharacter> It(GetWorld());It;++It)
         {

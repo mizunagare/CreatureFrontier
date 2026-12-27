@@ -215,6 +215,22 @@ void RunSeedSupplyPersistence(UWorld* World,ACFPlayerCharacter* Hero)
         const auto Eye=Hero->FirstPersonCamera->GetComponentLocation();
         World->LineTraceSingleByChannel(Aim,Eye,Eye+Hero->FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,AimQuery);
         UE_LOG(LogTemp,Display,TEXT("CF_SEED_INSPECT_AIM actor=%s class=%s distance=%.2f resource=%s eye=%s"),*GetNameSafe(Aim.GetActor()),Aim.GetActor()?*Aim.GetActor()->GetClass()->GetName():TEXT("none"),Aim.Distance,*GetNameSafe(Hero->TraceResource()),*Eye.ToString());
+        // 读档同帧相机可能还没追上控制器，分开记录准星射线和身边可接触的资源。
+        for(TActorIterator<AResourceNode> It(World);It;++It)
+        {
+            const auto* Node=*It;
+            if(Hero->GetDistanceTo(Node)>350)continue;
+            FHitResult Hand;
+            World->LineTraceSingleByChannel(Hand,Hero->GetActorLocation(),Node->GetActorLocation(),ECC_Visibility,AimQuery);
+            FHitResult View;
+            World->LineTraceSingleByChannel(View,Eye,Node->GetActorLocation(),ECC_Visibility,AimQuery);
+            UE_LOG(LogTemp,Display,TEXT("CF_SEED_INSPECT_RAY id=%s visible=%d eyeHit=%s target=%s"),
+                *Node->PersistentId.ToString(),View.GetActor()==Node,*GetNameSafe(View.GetActor()),*Node->GetActorLocation().ToString());
+            UE_LOG(LogTemp,Display,TEXT("CF_SEED_INSPECT_REACH id=%s range=%.2f gather=%d remaining=%d cooldown=%.3f bag=%d blocker=%s class=%s at=%s"),
+                *Node->PersistentId.ToString(),Hero->GetDistanceTo(Node),Node->CanReach(Hero,300),Node->Remaining,Node->HarvestCooldown,
+                Hero->Inventory->Count(EFrontierItem::Material),*GetNameSafe(Hand.GetActor()),
+                Hand.GetActor()?*Hand.GetActor()->GetClass()->GetName():TEXT("none"),*Hand.ImpactPoint.ToString());
+        }
         for(TActorIterator<ACreatureCharacter> It(World);It;++It)if(It->Tamer==Hero->GetController())
             UE_LOG(LogTemp,Display,TEXT("CF_SEED_INSPECT_PET id=%s pos=%s activity=%d health=%.2f stamina=%.2f nutrition=%.2f xp=%d seeds=%d food=%d site=%s"),*It->PersistentId.ToString(),*It->GetActorLocation().ToString(),static_cast<int32>(It->Activity),It->Health,It->Stamina,It->Nutrition,It->Experience,It->CarriedSeeds,It->CarriedFood,IsValid(It->WorkSite)?*It->WorkSite->PersistentId.ToString():TEXT("none"));
         for(TActorIterator<AWorkStation> It(World);It;++It)if(It->bPlayerBuilt)

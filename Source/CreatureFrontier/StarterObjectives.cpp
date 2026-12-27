@@ -198,7 +198,7 @@ FString ACFPlayerCharacter::GetObjectiveHint() const
         if(!Definition)return TEXT("F5 保存 | F9 读取存档");
         if(!Floor)return FString::Printf(TEXT("B后按8切房屋，V选择木地板\n需%d材料；左键建造，右键取消"),Definition->MaterialCost);
         if(!HomeStorage)return FString::Printf(TEXT("在地板上放储物箱（%d材料）\nB后按8切房屋，V选择，左键建造"),Definition->MaterialCost);
-        return TEXT("右Shift+左键放施工架\nE开箱存料；V选箱，瞄工地E派工");
+        return TEXT("右Shift+左键放施工架，B退出\nV选料箱或制作台，瞄工地E派工");
     }
     if(GetObjectiveProgress(Objectives.Claimed)>=StarterObjectiveTargets[Objectives.Claimed])return TEXT("已完成，按N领取奖励并揭晓下个目标");
     if(Objectives.Claimed==4)
