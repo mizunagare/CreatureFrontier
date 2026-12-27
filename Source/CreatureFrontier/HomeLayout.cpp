@@ -38,11 +38,18 @@ bool OppositeWalls(const TArray<FHomeModuleRecord>& Records,FVector Floor)
 }
 bool HomeLayout::IsFloorHeight(double Z)
 {return FMath::IsNearlyEqual(Z,-40.,.01) || FMath::IsNearlyEqual(Z,280.,.01);}
+bool HomeLayout::CanRenovate(EHomeModuleKind Original,EHomeModuleKind Target)
+{
+    // 只给现有开放门框安装门扇。带门扇的旧墙还有开合状态，不能用普通墙的取消逻辑还原。
+    return Original!=Target && Renovatable(Original) &&
+        (Renovatable(Target) || (Original==EHomeModuleKind::Doorway && Target==EHomeModuleKind::Door));
+}
 bool HomeLayout::IsCanonical(const FHomeModuleRecord& Record)
 {
     const auto* Definition=Record.Definition.Get();
     const auto* Original=Record.ConstructionOriginalDefinition.Get();
-    if(!Record.ConstructionOriginalDefinition.IsNull() && (!Original || !Record.bUnderConstruction || !Original->IsValidDefinition() || !Renovatable(Original->Kind) || !Definition || !Renovatable(Definition->Kind) || Original==Definition || !Original->ExtraCosts.IsEmpty()))return false;
+    if(!Record.ConstructionOriginalDefinition.IsNull() && (!Original || !Record.bUnderConstruction ||
+        !Original->IsValidDefinition() || !Definition || !CanRenovate(Original->Kind,Definition->Kind) || !Original->ExtraCosts.IsEmpty()))return false;
     if(!Record.Id.IsValid() || !Definition || !Definition->IsValidDefinition() || (Record.bUnderConstruction && !Original?Record.PaidMaterials!=0:Record.PaidMaterials<2) || Record.PaidMaterials>100 || Record.Transform.ContainsNaN() ||
         !Record.Transform.GetRotation().IsNormalized() || !Record.Transform.GetScale3D().Equals(FVector::OneVector,.001)) return false;
     const FVector Position=Record.Transform.GetLocation(); const auto Rotation=Record.Transform.Rotator();

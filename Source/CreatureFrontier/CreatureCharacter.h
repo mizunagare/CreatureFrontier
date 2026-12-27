@@ -196,6 +196,7 @@ private:
     bool bGatheringActive=false;
     bool TickCrafting(float DeltaSeconds,class ACFPlayerCharacter* Hero);
     bool HasClearFollowApproach(const FVector& Destination) const;
+    bool FollowRouteHitsDoor() const;
     FVector FindFollowApproach(const FVector& Destination) const;
     FName VisualState=TEXT("Idle");
     float PoseTime=0, RestPoseBlend=0, StrikePoseRemaining=0, HitPoseRemaining=0;

@@ -6,7 +6,8 @@ param(
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns,
     [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PassageRuns,
     [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$LatchRuns,
-    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$MealRuns
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$MealRuns,
+    [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$CrewRuns
 )
 $ErrorActionPreference='Stop'
 if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
@@ -15,6 +16,7 @@ if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十�
 if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的原栅栏建成档接续'}
 if($PassageRuns -and !$PickupRuns){throw '北门改建只能从第十七段的四份建材档接续'}
 if($MealRuns -and !$LatchRuns){throw '送餐必须从第二十六段的制作台完工档开始'}
+if($CrewRuns -and !$MealRuns){throw '伙伴装门从第23段分支，请先提供完整的前29段记录'}
 if($LatchRuns -and !$PassageRuns){throw '安装木门必须接续第二十一段的饭后档'}
 . (Join-Path $PSScriptRoot 'BuildFingerprint.ps1')
 $qa=Join-Path (Split-Path $PSScriptRoot -Parent) 'Saved/ExpansionSupplyQA'
@@ -89,6 +91,15 @@ if($MealRuns){
         @{Folder='PatioMealHeld';Title='27 伙伴在门外送餐，开北门';Run=$MealRuns[0];Parent=25;Supply='MealPack'},
         @{Folder='PatioMealDone';Title='28 饭后，伙伴回到农圃';Run=$MealRuns[1];Parent=26;Supply='MealServe'},
         @{Folder='PatioMealOff';Title='29 改主意了，找伙伴取回餐食';Run=$MealRuns[2];Parent=25;Supply='MealRecall'}
+    )
+}
+if($CrewRuns){
+    # 23 是分支点；30～33 是另一条安装路线，不继承上一条路线的退料和晚餐。
+    $chapters+=@(
+        @{Folder='PatioCrewLoad';Title='30 伙伴正送第二批门料';Run=$CrewRuns[0];Parent=22;Supply='CrewCarry'},
+        @{Folder='PatioCrewWait';Title='31 站在门口，走进屋让伙伴装门';Run=$CrewRuns[1];Parent=29;Supply='CrewWait'},
+        @{Folder='PatioCrewDone';Title='32 伙伴已装好门，开门出屋做饭';Run=$CrewRuns[2];Parent=30;Supply='CrewFinish'},
+        @{Folder='PatioCrewMeal';Title='33 伙伴做好晚餐，去制作台收货';Run=$CrewRuns[3];Parent=31;Supply='CrewOpen'}
     )
 }
 # 核对同一构建、各段正常来源及输出相接；受阻诊断档、休息夹具不能做成试玩入口。

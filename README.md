@@ -1,6 +1,8 @@
 # 幻兽边境
 
-最新试玩：**把做好的饭送回家**。双击 `F:\CreatureFrontierBuilds\WorkshopMealRun\PatioDemo` 中的「27 伙伴在门外送餐，开北门」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。对北门按 **E**，让开门口。想亲手派送选 26（L 单选、V 选台、对食槽 Shift+E），想改主意收回食物选 29。共 29 个独立入口。[送餐和取回步骤](Docs/WORKSHOP_MEAL.md)。
+最新试玩：**让伙伴给原屋装门**。打开 `F:\CreatureFrontierBuilds\WorkshopCrewFit\PatioDemo`，双击「31 站在门口，走进屋让伙伴装门」。进地图后按 **F9 → 回车 → Esc**，别先按 F5。往屋里走，给门扇让出位置。木门装好后按 E 开门，出屋让同一只伙伴做饭。自己派工选 23，体验撤销选 30，直接做饭选 32。[操作、材料和验收记录](Docs/WORKSHOP_DOOR_CREW.md)。
+
+上一版：**把做好的饭送回家**。双击 `F:\CreatureFrontierBuilds\WorkshopMealRun\PatioDemo` 中的「27 伙伴在门外送餐，开北门」。进地图按 **F9 → 回车 → Esc**，不要先按 F5。对北门按 **E**，让开门口。想亲手派送选 26（L 单选、V 选台、对食槽 Shift+E），想改主意收回食物选 29。共 29 个独立入口。[送餐和取回步骤](Docs/WORKSHOP_MEAL.md)。
 
 上一版：**给原屋装上木门，开门让伙伴出屋做饭**。打开 `F:\CreatureFrontierBuilds\WorkshopNorthDoor\PatioDemo`，双击「24 伙伴等在屋里，开北门」。进地图后按 **F9 → 回车 → Esc**，不要先按 F5。看制作台保留的订单，站在门旁瞄准北门按 **E**，让开通路。想自己搬台、装门可从 22 开始，想直接收货选 26。26 份存档各自独立。[按键、材料与验收范围](Docs/WORKSHOP_DOOR.md)。
 

@@ -265,6 +265,7 @@ void ACreatureCharacter::NavigateTo(const FVector& Destination, float Acceptance
         UE_LOG(LogTemp,Display,TEXT("CF_DETOUR_MOVE active=%d goal=%s projected=%s result=%d actor=%s"),bHasFollowPathDetour,*NavigationGoal.ToString(),*Projected.Location.ToString(),static_cast<int32>(Result),*GetName());
     if(Result==EPathFollowingRequestResult::Failed && !Feeding && Activity==ECreatureActivity::Follow && Tamer && Tamer->GetPawn())
         AI->MoveToActor(Tamer->GetPawn(),160,false,true,false,nullptr,false);
+    if(Activity==ECreatureActivity::Follow && !Feeding && FollowRouteHitsDoor())StopNavigation();
 }
 
 bool ACreatureCharacter::CanHit(const AActor* Target) const

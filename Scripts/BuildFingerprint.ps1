@@ -10,3 +10,11 @@ function Get-FrontierBuildFingerprint {
         }
     }
 }
+
+# 新档必须是源码声明的当前版本；旧档仍由各专项在对应功能引入的版本以上验收。
+function Get-FrontierSaveVersion {
+    $source=Join-Path (Split-Path $PSScriptRoot -Parent) 'Source/CreatureFrontier/FrontierSaveGame.h'
+    $version=[regex]::Match((Get-Content -LiteralPath $source -Raw),'(?m)^inline\s+constexpr\s+int32\s+FrontierCurrentSaveVersion\s*=\s*(\d+)\s*;')
+    if(!$version.Success){throw '无法确认当前存档版本'}
+    return [int]$version.Groups[1].Value
+}

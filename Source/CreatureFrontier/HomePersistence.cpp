@@ -44,7 +44,6 @@ bool FHomeRestoreTransaction::Stage(UFrontierSaveGame* Save)
     if(Save->FormatVersion<18) Save->HomeModules.Reset();
     if(Save->HomeModules.Num()>128) return false;
     for(auto& Record:Save->HomeModules) if(!Record.Definition.LoadSynchronous()) return false;
-    if(!FConstructionSupply::ValidSources(*Save))return false;
     for(auto& Record:Save->HomeModules)
     {
         if(!Record.ConstructionOriginalDefinition.IsNull() && (Save->FormatVersion<36 || !Record.ConstructionOriginalDefinition.LoadSynchronous()))return false;
@@ -72,8 +71,9 @@ bool FHomeRestoreTransaction::Stage(UFrontierSaveGame* Save)
         if(!UResearchComponent::Meets(Save->Research,Record.Definition.Get()->RequiredResearch)) return false;
     }
     FString Reason;
-    if(!HomeLayout::Validate(Save->HomeModules,Reason)) return false;
-    // 工地只有脚手架，尚不存在门扇；完工后的实体门继续执行严格的门扇夹人检查。
+    // 冷启动时原构件是软引用，加载后才能做与写盘一致的改建快照检查。
+    if(!FConstructionSupply::ValidSources(*Save) || !HomeLayout::Validate(Save->HomeModules,Reason))return false;
+    // 工地只有脚手架或原门框，尚不存在门扇；完工后的实体门继续执行严格的门扇夹人检查。
     for(const auto& Door:Save->HomeModules)if(Door.Definition.Get()->Kind==EHomeModuleKind::Door && !Door.bUnderConstruction)
     {
         if(!DoorClearsPawn(Door,Save->PlayerTransform,GetDefault<ACFPlayerCharacter>()))return false;

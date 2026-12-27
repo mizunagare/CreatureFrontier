@@ -1066,11 +1066,10 @@ struct FWorkshopExpansion : FJourneyMovementQA
 #include "PatioPassageScenario.inl"
 #include "PatioLatchScenario.inl"
 #include "PatioMealScenario.inl"
-}
+#include "PatioDoorCrewScenario.inl"
 
-void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
+bool PrepareExpansion(FPatioLatch* S,UWorld* World,ACFPlayerCharacter* Hero)
 {
-    auto S=MakeShared<FPatioMeal>();
     S->World=World;S->Hero=Hero;
     S->FromBlocked=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopEntrance"));
     S->Courtyard=FParse::Param(FCommandLine::Get(),TEXT("CFWorkshopCourtyard"));
@@ -1085,10 +1084,24 @@ void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
     if(S->Preview)
     {
         S->Root=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("ExpansionPreview")/FGuid::NewGuid().ToString(EGuidFormats::Digits));
-        if(!IFileManager::Get().MakeDirectory(*S->Root,true)){S->Finish(false,TEXT("preview-directory"));return;}
+        if(!IFileManager::Get().MakeDirectory(*S->Root,true))return S->Finish(false,TEXT("preview-directory"));
         UE_LOG(LogTemp,Display,TEXT("CF_WORKSHOP_EXPANSION_PREVIEW_ROOT %s"),*S->Root);
     }
-    if (!S->Start()) return;
+    return S->Start();
+}
+}
+
+void RunWorkshopExpansionScenario(UWorld* World,ACFPlayerCharacter* Hero)
+{
+    if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioDoorCrew")))
+    {
+        auto Crew=MakeShared<FPatioDoorCrew>();
+        if(!PrepareExpansion(&Crew.Get(),World,Hero) || !Crew->StartCrew())return;
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Crew](float){return Crew->TickCrew();}));
+        return;
+    }
+    auto S=MakeShared<FPatioMeal>();
+    if(!PrepareExpansion(&S.Get(),World,Hero))return;
     if(S->NorthPassage)
     {
         if(FParse::Param(FCommandLine::Get(),TEXT("CFPatioMeal")))

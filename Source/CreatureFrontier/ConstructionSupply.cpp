@@ -105,6 +105,9 @@ bool FConstructionSupply::ValidSources(const UFrontierSaveGame& Save)
     }
     for(const auto& Site:Save.HomeModules)
     {
+        // 在写盘前也检查改建的原件、门扇状态和实缴物资，不能生成下一次无法读取的任务。
+        if(!Site.ConstructionOriginalDefinition.IsNull() && (!HomeLayout::IsCanonical(Site) ||
+            (Site.Definition.Get()->Kind==EHomeModuleKind::Door && Save.FormatVersion<41)))return false;
         const auto Id=Site.ConstructionCrateId;
         if(!Id.IsValid())
         {

@@ -44,6 +44,20 @@ FString PlacementObstacle(const TArray<FOverlapResult>& Hits,const ACFPlayerChar
     return TEXT("有生物占位，请等它离开再建造");
 }
 
+// 直接改装和先派工都要给门扇留出活动区。排单后仍按真实门框通行，完工时再全面复核。
+FString DoorObstacle(ACFPlayerCharacter* Hero,const FTransform& Transform,const FCollisionQueryParams& Params)
+{
+    const auto Reserved=AHomeModule::DoorReservation(Transform);
+    TArray<FOverlapResult> Hits;
+    if(!Hero->GetWorld()->OverlapMultiByObjectType(Hits,Reserved.GetCenter(),FQuat::Identity,
+        FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects),FCollisionShape::MakeBox(Reserved.GetExtent()),Params))return {};
+    for(const auto& Hit:Hits)
+        if(const auto* Bench=Cast<AWorkStation>(Hit.GetActor());
+            Bench && Bench->bPlayerBuilt && Bench->RequiredSpecialty==EWorkSpecialty::Crafting)
+            return TEXT("制作台挡住门扇，未扣料\n按8切回设施，瞄准台子按Insert搬迁");
+    return TEXT("门扇需要留出空间，未扣料\n")+PlacementObstacle(Hits,Hero);
+}
+
 FHomeModuleRecord Candidate(UHomeModuleDefinition* Definition,const FTransform& Transform,FGuid FloorId)
 {
     FHomeModuleRecord Record; Record.Id=FGuid::NewGuid(); Record.Definition=Definition; Record.Transform=Transform; Record.FloorId=FloorId; Record.PaidMaterials=Definition?Definition->MaterialCost:0; if(Definition) {Record.PaidExtraItems=Definition->ExtraCosts;Record.DoorState=Definition->Kind==EHomeModuleKind::Door?1:0;} return Record;
@@ -102,7 +116,12 @@ bool UHomeBuildingComponent::ValidatePlacement(const FTransform& Transform,FGuid
     {
         const FVector Position=Transform.GetLocation()+Transform.GetRotation().RotateVector(Part.Center);
         if(GetWorld()->OverlapMultiByObjectType(Hits,Position,Transform.GetRotation(),Objects,FCollisionShape::MakeBox(Part.Extent-FVector(1)),Params))
-        { Reason=PlacementObstacle(Hits,Hero); return false; }
+        {
+            Reason=Completing && Selected==EHomeModuleKind::Door &&
+                Hits.ContainsByPredicate([Hero](const auto& Hit){return Hit.GetActor()==Hero;})?
+                TEXT("你挡住了门扇，退开后自动装门"):PlacementObstacle(Hits,Hero);
+            return false;
+        }
     }
     if(!HomeLayout::ValidateTerrain(GetWorld(),Proposed,Reason)) return false;
     Reason=Plan && !Completing?TEXT("可以建造：左键放施工架，暂不扣料"):TEXT("可以建造，支撑有效且空间畅通");
@@ -161,7 +180,9 @@ bool UHomeBuildingComponent::CompleteConstruction(AHomeModule* Module,FString* W
     Module->ConstructionOriginalDefinition=nullptr;
     Module->PaidMaterials=Module->Definition->MaterialCost;Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ClearConstructionSource();Module->OnConstruction(Module->GetActorTransform());
     Hero->Feedback=FString::Printf(TEXT("%s已完工，消耗%d份材料"),*Module->Definition->DisplayName.ToString(),Module->PaidMaterials);
-    if(Refund>0)Hero->Feedback+=FString::Printf(TEXT("\n旧墙退料%d份，已放入背包"),Refund);
+    if(Refund>0)Hero->Feedback+=Module->GetKind()==EHomeModuleKind::Door?
+        FString::Printf(TEXT("\n门框退料%d份，瞄准木门按E开关"),Refund):
+        FString::Printf(TEXT("\n旧墙退料%d份，已放入背包"),Refund);
     return true;
 }
 bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
@@ -183,14 +204,16 @@ bool UHomeBuildingComponent::Dismantle(AHomeModule* Module)
             if(It->Activity==ECreatureActivity::Work && It->Health>0)It->SetActivity(ECreatureActivity::Follow);
         }
         const bool Reverting=Module->ConstructionOriginalDefinition!=nullptr;
+        const bool RestoreFrame=Reverting && Module->GetKind()==EHomeModuleKind::Door;
         if(Reverting)
         {
             Module->Definition=Module->ConstructionOriginalDefinition;Module->ConstructionOriginalDefinition=nullptr;
+            Module->DoorState=0;
             Module->bUnderConstruction=false;Module->ConstructionWork=0;Module->ClearConstructionSource();Module->OnConstruction(Module->GetActorTransform());
         }
         else Module->Destroy();
         Hero->Feedback=FString::Printf(TEXT("%s，已退回%d份材料"),
-            Reverting?TEXT("已取消改建并恢复原墙"):TEXT("已取消施工"),Supplied);
+            RestoreFrame?TEXT("已取消装门并恢复门框"):Reverting?TEXT("已取消改建并恢复原墙"):TEXT("已取消施工"),Supplied);
         if(InTransit)Hero->Feedback+=FString::Printf(TEXT("\n伙伴仍携带%d份，瞄准伙伴按Z取回"),InTransit);
         return true;
     }
@@ -222,22 +245,40 @@ AHomeModule* UHomeBuildingComponent::QueueWallReplacement(AHomeModule* Module)
 {
     auto* Hero=Cast<ACFPlayerCharacter>(GetOwner());
     auto Reject=[Hero](const FString& Reason)->AHomeModule*{if(Hero)Hero->Feedback=Reason;return nullptr;};
-    const auto Allowed=[](EHomeModuleKind Kind){return Kind==EHomeModuleKind::Wall || Kind==EHomeModuleKind::Window || Kind==EHomeModuleKind::Doorway;};
     auto* Target=UHomeModuleDefinition::LoadDefault(Selected);
     if(!IsInGameThread() || !Hero || !Hero->HasAuthority() || Hero->Health<=0 || UGameplayStatics::IsGamePaused(this) || !IsValid(Module) || Module->IsActorBeingDestroyed() ||
-        Module->GetWorld()!=GetWorld() || Module->bPreview || Module->bStaged || Module->bUnderConstruction || !Module->Definition || !Allowed(Module->GetKind()) || !Allowed(Selected) ||
-        Module->GetKind()==Selected || Hero->GetDistanceTo(Module)>600 || !Target || !Target->IsValidDefinition() || !Hero->Research->Has(Target->RequiredResearch) ||
+        Module->GetWorld()!=GetWorld() || Module->bPreview || Module->bStaged || Module->bUnderConstruction || !Module->Definition ||
+        !HomeLayout::CanRenovate(Module->GetKind(),Selected) || Hero->GetDistanceTo(Module)>600 || !Target ||
+        Target->Kind!=Selected || !Target->IsValidDefinition() || !Hero->Research->Has(Target->RequiredResearch) ||
         !Target->ExtraCosts.IsEmpty() || !Module->PaidExtraItems.IsEmpty())
-        return Reject(TEXT("伙伴改建需瞄准6米内不同的木墙、开放窗墙或门框；门扇仍使用直接替换"));
+        return Reject(TEXT("伙伴改建需瞄准6米内的木墙、开放窗墙或门框\n伙伴只能在已有门框上装木门"));
     // 施工扣料或取消退款后，库存可保留零数量材料键；非零材料和其他键仍拒绝。
     for(const auto& Stack:Module->StorageInventory->GetStacks())
         if(Stack.Key!=EFrontierItem::Material || Stack.Value!=0)return Reject(TEXT("原墙记录无效，未安排改建"));
     auto Layout=HomeLayout::Collect(GetWorld());auto* Record=Layout.FindByPredicate([Module](const FHomeModuleRecord& R){return R.Id==Module->PersistentId;});
     if(!Record || !HomeLayout::IsCanonical(*Record))return Reject(TEXT("原墙记录无效，未安排改建"));
     Record->ConstructionOriginalDefinition=Record->Definition;Record->Definition=Target;Record->bUnderConstruction=true;
+    const bool FitDoor=Selected==EHomeModuleKind::Door;
+    if(FitDoor)
+    {
+        Record->DoorState=1;
+        FCollisionQueryParams Params(SCENE_QUERY_STAT(HomeFitDoor),false);
+        for(TActorIterator<AHomeModule> It(GetWorld());It;++It)Params.AddIgnoredActor(*It);
+        const FString Blocker=DoorObstacle(Hero,Record->Transform,Params);
+        if(!Blocker.IsEmpty())return Reject(Blocker);
+    }
     FString Reason;if(!HomeLayout::Validate(Layout,Reason) || !HomeLayout::ValidateTerrain(GetWorld(),*Record,Reason))return Reject(Reason);
     // 旧墙实体保留，目标空间到真正完工时再次检查，不提前撤销支撑或结算退款。
-    Module->ConstructionOriginalDefinition=Module->Definition;Module->Definition=Target;Module->bUnderConstruction=true;Module->OnConstruction(Module->GetActorTransform());
+    Module->ConstructionOriginalDefinition=Module->Definition;Module->Definition=Target;Module->bUnderConstruction=true;
+    Module->DoorState=Record->DoorState;
+    Module->OnConstruction(Module->GetActorTransform());
+    if(FitDoor)
+    {
+        Hero->Feedback=Hero->GetConstructionSupply()?
+            TEXT("门框仍通行，规划不扣料\n料源已选，B退出后瞄准门柱按E派工\nX取消装门，保留门框"):
+            TEXT("门框仍通行，规划不扣料\nB退出，V选料源，瞄准门柱按E派工\nX取消装门，保留门框");
+        return Module;
+    }
     Hero->Feedback=Hero->GetConstructionSupply()?
         TEXT("旧墙继续承重，规划不扣料\n料源已选，B退出后瞄准旧墙按E派工\nX取消改建并恢复旧墙"):
         TEXT("旧墙继续承重，规划不扣料\nB退出，V选料源，瞄准旧墙按E派工\nX取消改建并恢复旧墙");
@@ -271,16 +312,8 @@ AHomeModule* UHomeBuildingComponent::ReplaceWall(AHomeModule* Module)
     const auto Objects=FCollisionObjectQueryParams(FCollisionObjectQueryParams::AllObjects);
     if(Selected==EHomeModuleKind::Door || Module->GetKind()==EHomeModuleKind::Door)
     {
-        const auto Reserved=AHomeModule::DoorReservation(Transform);
-        TArray<FOverlapResult> Hits;
-        if(GetWorld()->OverlapMultiByObjectType(Hits,Reserved.GetCenter(),FQuat::Identity,Objects,FCollisionShape::MakeBox(Reserved.GetExtent()),Params))
-        {
-            for(const auto& Hit:Hits)
-                if(const auto* Bench=Cast<AWorkStation>(Hit.GetActor());
-                   Bench && Bench->bPlayerBuilt && Bench->RequiredSpecialty==EWorkSpecialty::Crafting)
-                    return Reject(TEXT("制作台挡住门扇，未扣料\n按8切回设施，瞄准台子按Insert搬迁"));
-            return Reject(TEXT("门扇需要留出空间，未扣料\n")+PlacementObstacle(Hits,Hero));
-        }
+        const FString Blocker=DoorObstacle(Hero,Transform,Params);
+        if(!Blocker.IsEmpty())return Reject(Blocker);
     }
     for(const auto& Part:AHomeModule::PlacementParts(Selected))
         if(GetWorld()->OverlapAnyTestByObjectType(Transform.TransformPosition(Part.Center),Transform.GetRotation(),Objects,FCollisionShape::MakeBox(Part.Extent-FVector(1)),Params))
@@ -361,7 +394,8 @@ void UHomeBuildingComponent::UpdatePreview()
         bValid=false;
         Preview->SetActorHiddenInGame(true);
         Status=Aimed->GetKind()==EHomeModuleKind::Door?TEXT("这里已有木门，按B退出后用E开关"):
-            PendingReplacement.IsValid()?TEXT("保持瞄准，再按Insert确认改装"):TEXT("按Insert查看改装费用和退料");
+            PendingReplacement.IsValid()?(bPendingConstruction?TEXT("保持右Shift，再按Insert确认装门"):TEXT("保持瞄准，再按Insert确认改装")):
+            Aimed->GetKind()==EHomeModuleKind::Doorway?TEXT("瞄准门柱，右Shift+Insert请伙伴装门"):TEXT("按Insert查看改装费用和退料");
         return;
     }
     bValid=ValidatePlacement(Placement,SupportingFloor,Status,IsConstructionInput());
@@ -383,10 +417,10 @@ void UHomeBuildingComponent::ConfirmAimedReplacement()
     if(!Target || Target->bPreview || !Wall(Target->GetKind()) || !Wall(Selected) || Target->GetKind()==Selected)
     {PendingReplacement.Reset();Hero->Feedback=TEXT("替换：选择不同墙类，瞄准6米内旧墙实体，再按Insert");return;}
     const bool Plan=IsConstructionInput();
-    if(Plan && (Target->GetKind()==EHomeModuleKind::Door || Selected==EHomeModuleKind::Door))
+    if(Plan && !HomeLayout::CanRenovate(Target->GetKind(),Selected))
     {
         PendingReplacement.Reset();
-        Hero->Feedback=TEXT("木门改装需亲自动手\n松开右Shift，瞄准旧墙或门框按Insert");
+        Hero->Feedback=TEXT("伙伴只能给开放门框装门\n其余木门改装请松开右Shift，按Insert");
         return;
     }
     if(PendingReplacement.Get()==Target && PendingKind==Selected && bPendingConstruction==Plan && GetWorld()->GetTimeSeconds()<=ReplacementDeadline)
@@ -399,8 +433,10 @@ void UHomeBuildingComponent::ConfirmAimedReplacement()
     PendingReplacement=Target;PendingKind=Selected;bPendingConstruction=Plan;ReplacementDeadline=GetWorld()->GetTimeSeconds()+5;
     if(Plan && Definition->ExtraCosts.IsEmpty() && Target->PaidExtraItems.IsEmpty())
     {
-        Hero->Feedback=FString::Printf(TEXT("伙伴改建：%s | 需%d份材料\n旧墙仍承重，完工退料%d份\n保持右Shift，5秒内再按Insert确认"),
-            *Definition->DisplayName.ToString(),Definition->MaterialCost,Target->PaidMaterials/2);
+        const bool FitDoor=Selected==EHomeModuleKind::Door;
+        Hero->Feedback=FString::Printf(TEXT("%s：%s | 需%d份材料\n%s，完工退料%d份\n保持右Shift，5秒内再按Insert确认"),
+            FitDoor?TEXT("伙伴装门"):TEXT("伙伴改建"),*Definition->DisplayName.ToString(),Definition->MaterialCost,
+            FitDoor?TEXT("门框仍通行"):TEXT("旧墙仍承重"),Target->PaidMaterials/2);
         return;
     }
     // 确认动作单独占一行，不能让费用和按键在不同窗口宽度下挤掉「瞄准」。
@@ -414,6 +450,6 @@ FString UHomeBuildingComponent::GetHint() const
     TMap<EFrontierItem,int32> Costs;
     if(Definition) { Costs=Definition->ExtraCosts; Costs.Add(EFrontierItem::Material,Definition->MaterialCost); }
     if(Definition && Selected==EHomeModuleKind::Door)
-        return FString::Printf(TEXT("房屋 %s | %s\nV选择 | 9旋转 | 8设施\n瞄准旧墙或门框，按Insert改装\n左键新建 | 右Shift+左键施工架\n右键/B取消 | X拆除\n%s"),*Definition->DisplayName.ToString(),*UCraftingCatalog::FormatItems(Costs),*Status);
+        return FString::Printf(TEXT("房屋 %s | %s\nV选择 | 9旋转 | 8设施\n旧墙或门框按Insert直接改装\n门柱右Shift+Insert请伙伴装门\n左键新建 | 右Shift+左键施工架\n右键/B退出 | X拆除或取消改建\n%s"),*Definition->DisplayName.ToString(),*UCraftingCatalog::FormatItems(Costs),*Status);
     return FString::Printf(TEXT("房屋 %s | %s\nV选择 | 9旋转 | 8设施\nInsert替换 | 右Shift+Insert伙伴改建\n左键放置 | 右Shift+左键施工架\n右键/B取消 | X拆除或取消改建\n%s"),Definition?*Definition->DisplayName.ToString():TEXT("不可用"),*UCraftingCatalog::FormatItems(Costs),*Status);
 }

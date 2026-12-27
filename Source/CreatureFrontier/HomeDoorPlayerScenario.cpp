@@ -102,7 +102,10 @@ void RunHomeDoorPlayerScenario(UWorld* World,ACFPlayerCharacter* Hero,bool Rotat
         if(Phase==4 && Y>-930)
         {
             Stop();Entered=Position.Z>40;
-            Occupied=!CFDoorPlayerQA::Toggle(Hero,Door,Orientation) && Door->DoorState==2 && Hero->Feedback.Contains(TEXT("活动范围"));
+            Hero->Feedback.Reset();
+            Occupied=AHomeModule::DoorReservation(Door->GetActorTransform()).IsInsideOrOn(Hero->GetActorLocation()) &&
+                !CFDoorPlayerQA::Toggle(Hero,Door,Orientation) && Door->DoorState==2 &&
+                Hero->Feedback==TEXT("你挡住了门扇，退开后再按E");
             if(!Entered || !Occupied){Finish(false);return;}Advance(5);return;
         }
         if(Phase==5 && Elapsed>.35)

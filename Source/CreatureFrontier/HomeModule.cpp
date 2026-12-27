@@ -208,7 +208,8 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
 {
     const FString Target=ConstructionOriginalDefinition?ConstructionOriginalDefinition->DisplayName.ToString()+TEXT("→")+Definition->DisplayName.ToString():TEXT("待建")+(Definition?Definition->DisplayName.ToString():TEXT("模块"));
     const bool High=GetKind()==EHomeModuleKind::Roof || (GetKind()==EHomeModuleKind::Floor && FloorId.IsValid());
-    const TCHAR* Cancel=ConstructionOriginalDefinition?TEXT("旧墙仍承重 | X取消恢复旧墙并退料"):
+    const TCHAR* Cancel=ConstructionOriginalDefinition && GetKind()==EHomeModuleKind::Door?TEXT("门框可通行 | X取消装门并退料"):
+        ConstructionOriginalDefinition?TEXT("旧墙仍承重 | X取消恢复旧墙并退料"):
         GetKind()==EHomeModuleKind::Floor?TEXT("未完工不承重 | F取消任务 | X取消并退料"):GetKind()==EHomeModuleKind::Stairs?TEXT("未完工不能通行 | F取消任务 | X取消并退料"):High?TEXT("从下层施工 | F取消任务 | X取消并退料"):TEXT("F取消伙伴任务 | X取消施工并退回已交材料");
     const ACreatureCharacter* Worker=nullptr;
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)if(It->Construction->GetSite()==this){Worker=*It;break;}

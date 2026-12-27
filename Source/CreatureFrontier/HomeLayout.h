@@ -27,6 +27,7 @@ namespace HomeLayout
 {
     inline constexpr double StoreyHeight=320.0;
     bool IsFloorHeight(double Z);
+    bool CanRenovate(EHomeModuleKind Original,EHomeModuleKind Target);
     bool IsCanonical(const FHomeModuleRecord& Record);
     bool Validate(const TArray<FHomeModuleRecord>& Records,FString& Reason);
     bool ValidateTerrain(UWorld* World,const FHomeModuleRecord& Record,FString& Reason);

@@ -204,7 +204,13 @@ void RunHomeDoorNavigationScenario(UWorld* World,ACFPlayerCharacter* Hero,bool R
             if(CFDoorNavigationQA::Original(Pet->GetActorLocation(),Orientation).Y<-930 && Elapsed<12)return;
             Entered=CFDoorNavigationQA::Original(Pet->GetActorLocation(),Orientation).Y>-930 && Pet->GetActorLocation().Z>40 && CFDoorNavigationQA::PathInside(World,Pet,Orientation);
             if(!Entered){Finish(false);return;}
-            if(!Replacing)Occupied=!CFDoorNavigationQA::Toggle(Hero,Door,Orientation) && Door->DoorState==2 && Hero->Feedback.Contains(TEXT("活动范围"));
+            if(!Replacing)
+            {
+                Hero->Feedback.Reset();
+                Occupied=AHomeModule::DoorReservation(Door->GetActorTransform()).IsInsideOrOn(Pet->GetActorLocation()) &&
+                    !CFDoorNavigationQA::Toggle(Hero,Door,Orientation) && Door->DoorState==2 &&
+                    Hero->Feedback==TEXT("伙伴还在门边，等它走开再按E");
+            }
             if(!Occupied){Finish(false);return;}
             Hero->SetActorLocation(CFDoorNavigationQA::Point(FVector(-400,-1250,60),Orientation));CFDoorNavigationQA::Facing(Hero,-90+Orientation);
             At=World->GetTimeSeconds();Phase=3;return;

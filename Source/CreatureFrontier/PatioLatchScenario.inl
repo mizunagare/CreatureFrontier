@@ -202,6 +202,24 @@ struct FPatioLatch : FPatioPassage
         const FVector GroundAim(-400,-200,-50);
         if(Phase==1)
         {
+            Shift(true);At=LastTime;Phase=4;return true;
+        }
+        if(Phase==4)
+        {
+            Face(DoorAim());
+            if(!CastChecked<APlayerController>(Hero->GetController())->IsInputKeyDown(EKeys::RightShift))
+                return LastTime-At<1 || Finish(false,TEXT("latch-crew-shift"));
+            if(!CFInputQA::Press(Hero,EKeys::Insert) || !Hero->Feedback.Contains(TEXT("伙伴装门")) ||
+                !CFInputQA::Press(Hero,EKeys::Insert) || !Hero->Feedback.Contains(TEXT("制作台挡住门扇")) ||
+                !Ledger() || !StockReady() || !Opened() || Hero->Inventory->Count(Material)!=12)
+                return Finish(false,TEXT("latch-crew-block"));
+            UE_LOG(LogTemp,Display,TEXT("CF_LATCH_CREW_BLOCK PASS frame=1 table=2 bag=12 work=0"));
+            Shift(false);At=LastTime;Phase=5;return true;
+        }
+        if(Phase==5)
+        {
+            if(CastChecked<APlayerController>(Hero->GetController())->IsInputKeyDown(EKeys::RightShift))
+                return LastTime-At<1 || Finish(false,TEXT("latch-crew-release"));
             if(!CFInputQA::Press(Hero,EKeys::B) || !LiftBench())return Finish(false,TEXT("latch-lift"));
             Face(GroundAim);
             Hero->Building->TickComponent(0,LEVELTICK_All,nullptr);
@@ -272,7 +290,9 @@ struct FPatioLatch : FPatioPassage
         {
             if(!CastChecked<APlayerController>(Hero->GetController())->IsInputKeyDown(EKeys::RightShift))
                 return LastTime-At<1 || Finish(false,TEXT("latch-shift-input"));
-            if(!CFInputQA::Press(Hero,EKeys::Insert) || !Hero->Feedback.Contains(TEXT("亲自动手")) ||
+            // 报价后松开修饰键，下一次只应显示直接改装报价，不能沿用伙伴委托的二次确认。
+            if(!CFInputQA::Press(Hero,EKeys::Insert) || !Hero->Feedback.Contains(TEXT("伙伴装门")) ||
+                !Hero->Feedback.Contains(TEXT("完工退料4份")) || !Hero->Feedback.Contains(TEXT("需12份材料")) || !Opened() ||
                 !Ledger() || Hero->Inventory->Count(Material)!=12)return Finish(false,TEXT("latch-shift"));
             Shift(false);At=LastTime;
             Phase=2;Photo(TEXT("LatchDirect"),DoorAim());return true;

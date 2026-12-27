@@ -2,6 +2,11 @@
 #include "CompanionClearance.h"
 #include "CFPlayerCharacter.h"
 #include "WorkStation.h"
+#include "HomeModule.h"
+#include "BaseBuildingComponent.h"
+#include "AIController.h"
+#include "Navigation/PathFollowingComponent.h"
+#include "NavigationData.h"
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "EngineUtils.h"
@@ -257,6 +262,47 @@ bool ACreatureCharacter::FindFollowPathDetour(const FVector& Destination,const A
     if(Best<MAX_flt && FParse::Param(FCommandLine::Get(),TEXT("CFFormationTrace")))
         UE_LOG(LogTemp,Display,TEXT("CF_FOLLOW_DETOUR pet=%s via=%s goal=%s length=%.1f"),*GetName(),*Out.ToString(),*Destination.ToString(),Best);
     return Best<MAX_flt;
+}
+
+
+// 关门后导航网格可能尚未重建。核对控制器刚选中的路线，不把直线被挡等同于没有其他出口。
+bool ACreatureCharacter::FollowRouteHitsDoor() const
+{
+    const auto* AI=Cast<AAIController>(GetController());
+    const auto* Following=AI?AI->GetPathFollowingComponent():nullptr;
+    if(!Following || Following->GetStatus()!=EPathFollowingStatus::Moving)return false;
+    const auto Path=Following->GetPath();
+    if(!Path.IsValid())return false;
+    const auto& Points=Path->GetPathPoints();
+    const int32 Begin=int32(Following->GetNextPathIndex());
+    if(!Points.IsValidIndex(Begin))return false;
+    const float Radius=GetCapsuleComponent()->GetScaledCapsuleRadius();
+    const float Height=GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+    const FVector Here=GetActorLocation();
+    if(FVector::DistSquared2D(Here,UBaseBuildingComponent::BaseOrigin())>FMath::Square(2000.))return false;
+    for(TActorIterator<AHomeModule> It(GetWorld());It;++It)
+    {
+        if(It->GetKind()!=EHomeModuleKind::Door || It->DoorState!=1 || It->bUnderConstruction ||
+            It->bPreview || It->bStaged || It->IsActorBeingDestroyed() || FVector::DistSquared2D(Here,It->GetActorLocation())>FMath::Square(700.))continue;
+        const FTransform& Frame=It->GetActorTransform();
+        const auto Leaf=AHomeModule::Parts(EHomeModuleKind::Door).Last();
+        const FVector Bounds=Leaf.Extent+FVector(Radius,Radius,Height);
+        const FBox Solid(Leaf.Center-Bounds,Leaf.Center+Bounds);
+        FVector From=Frame.InverseTransformPosition(Here);
+        for(int32 I=Begin;I<Points.Num();++I)
+        {
+            const FVector To=Frame.InverseTransformPosition(Points[I].Location+FVector(0,0,Height));
+            if(From.Y*To.Y<=0 && FMath::LineBoxIntersection(Solid,From,To,To-From))
+            {
+                if(FParse::Param(FCommandLine::Get(),TEXT("CFHollowDetourTrace")))
+                    UE_LOG(LogTemp,Display,TEXT("CF_FOLLOW_DOOR_WAIT door=%s segment=%d from=%s to=%s"),
+                        *It->PersistentId.ToString(),I,*From.ToString(),*To.ToString());
+                return true;
+            }
+            From=To;
+        }
+    }
+    return false;
 }
 
 bool ACreatureCharacter::HasClearFollowApproach(const FVector& Destination) const

@@ -73,7 +73,9 @@ struct FPatioMeal : FPatioLatch
             Worker->WorkSiteId!=(Pet->WorkSite?Pet->WorkSite->PersistentId:FGuid()) || Worker->Activity!=Pet->Activity ||
             Worker->MealTroughId!=(Active?TroughId:FGuid()) || Worker->bPackedMeal!=Pet->HasPackedMeal() ||
             (First?!FinalMeal():Run==ERun::Pre?!OrderRestored():Run==ERun::Rest?!RestingMeal():Active?!Packed():Run==ERun::Return?!Recalled():Pet->HasMealRun()) ||
-            (!First && Snapshot->FormatVersion!=FrontierCurrentSaveVersion))return Finish(false,TEXT("meal-source"));
+            // 40 起才可能有在途餐食；旧输入必须保留原版本，任务读回后写出的新档另验当前版本。
+            Snapshot->FormatVersion<(First?39:40) || Snapshot->FormatVersion>FrontierCurrentSaveVersion)
+            return Finish(false,TEXT("meal-source"));
         if(Run==ERun::Pre)Phase=6;
         if(Run==ERun::After)
         {
