@@ -717,6 +717,7 @@ void ACFPlayerCharacter::CommandWork()
     FHitResult Hit; FCollisionQueryParams Params(SCENE_QUERY_STAT(FieldOrder),false,this);
     const FVector Start=FirstPersonCamera->GetComponentLocation();
     GetWorld()->LineTraceSingleByChannel(Hit,Start,Start+FirstPersonCamera->GetForwardVector()*800,ECC_Visibility,Params);
+    if(WarnPickupInView(Cast<ACreatureCharacter>(Hit.GetActor())))return;
     // 普通派工不能把单趟改成连续采集，也不能带走工地材料。
     int32 KeptBuilders=0,KeptPickups=0,KeptMeals=0;
     auto KeepOrder=[&](ACreatureCharacter* Pet)

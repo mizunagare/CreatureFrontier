@@ -175,6 +175,7 @@ protected:
     virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
 private:
+    bool WarnPickupInView(const ACreatureCharacter* Aimed);
     TWeakObjectPtr<class AHomeModule> DeliverySelection;
     TWeakObjectPtr<class AWorkStation> DeliveryWorkshopSelection;
     bool bDeliverySelection=false;

@@ -11,8 +11,24 @@ struct FPickupChecks : FPatioPickup
         if(Phase==7)
         {
             // 仅供回归的实体障碍，不替换角色或资源，也不进入普通试玩链。
-            if(Picked!=1 || FVector::Dist2D(StartPoint,Node)<155)return Finish(false,TEXT("screen-source"));
-            auto* Block=BlockBank(Radial);
+            const double Gap=FVector::Dist2D(StartPoint,Node);
+            const bool Close=FParse::Param(FCommandLine::Get(),TEXT("CFPatioNearScreen"));
+            if(Picked!=1 || (Close?Gap>=155:Gap<155))return Finish(false,TEXT("screen-source"));
+            const double Offset=Close?62:90;
+            if(Close)
+            {
+                // 近岸独立夹具：原尺寸实体板须完全落在芦苇和胶囊之间，且不与其他角色重叠。
+                const auto* Visual=Reed->FindComponentByClass<UStaticMeshComponent>();
+                if(!Visual)return Finish(false,TEXT("screen-resource"));
+                const double FreeNode=Offset-10-Visual->Bounds.BoxExtent.GetMax();
+                const double FreePet=Gap-Offset-10-Pet->GetCapsuleComponent()->GetScaledCapsuleRadius();
+                const FVector Middle=Node+Radial*Offset+FVector(0,0,40);
+                if(FreeNode<4 || FreePet<4 || World->OverlapAnyTestByObjectType(Middle,Radial.Rotation().Quaternion(),
+                    FCollisionObjectQueryParams(ECC_Pawn),FCollisionShape::MakeBox(FVector(10,37,90))))
+                    return Finish(false,TEXT("screen-fit"));
+                UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_CLOSE PASS no_overlap=1 gap=%.1f node=%.1f pet=%.1f"),Gap,FreeNode,FreePet);
+            }
+            auto* Block=BlockBank(Radial,Offset);
             if(!Block)return Finish(false,TEXT("screen-spawn"));
             auto* Mesh=Block->GetStaticMeshComponent();
             const FVector Center=Block->GetActorLocation();
@@ -290,18 +306,83 @@ struct FPickupChecks : FPatioPickup
         return Finish(true,Cancel?TEXT("patio-stopped"):Late?TEXT("patio-spare"):TEXT("patio-shared"));
     }
 
+    bool WarnAtReed()
+    {
+        if(Hero->TraceCreature()!=Pet.Get() || Hero->TraceResource() || Reed->CanReach(Hero,300) ||
+            Hero->GetDistanceTo(Reed.Get())>300)return false;
+        FHitResult Body;
+        FCollisionQueryParams Query(SCENE_QUERY_STAT(PickupView),false,Hero);
+        if(!World->LineTraceSingleByChannel(Body,LastH,Reed->GetActorLocation(),ECC_Visibility,Query) ||
+            Body.GetActor()!=Pet.Get())return false;
+        // 每个按键都必须产生自己的提示，不能借用前一条反馈。
+        for(int32 I=0;I<3;++I)
+        {
+            Hero->Feedback.Reset();
+            if(!(I==0?CFInputQA::ShiftPress(Hero,EKeys::E):CFInputQA::Press(Hero,I==1?EKeys::E:EKeys::M)) ||
+                (I==2 && !CFInputQA::Release(Hero,EKeys::M)) ||
+                !Hero->Feedback.Contains(TEXT("备料伙伴")) || !Hero->Feedback.Contains(TEXT("侧移")) ||
+                Hero->Gathering->IsGathering() || !OnOrder() || !PickupLedger() || Picked!=1 ||
+                Farmer->WorkSite!=Farm.Get() || Farmer->Activity!=ECreatureActivity::Work ||
+                Pet->Activity!=ECreatureActivity::Work || Hero->HasDeliverySelection())return false;
+        }
+        UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_VIEW PASS camera=worker body=worker keys=3 held=1 reed=6 farmer=1"));
+        return true;
+    }
+
+    double SideWalk=0,FollowAt=0;
     bool TickPickupRules()
     {
         if(!CheckMovement())return false;
-        if(!One || LastTime-At>12 || HeroTravel>20 || !OriginalHome() || !CheckPatio())return Finish(false,TEXT("rules-world"));
+        const bool Sight=FParse::Param(FCommandLine::Get(),TEXT("CFPatioPickupSight"));
+        if(!One || LastTime-At>12 || (!Sight && HeroTravel>20) || !OriginalHome() || !CheckPatio())
+            return Finish(false,TEXT("rules-world"));
         if(FPlatformTime::Seconds()<ShotUntil)return true;
-        if(Phase==7)
+        if(Sight && Phase==7)
+        {
+            if(LastTime-At<.5 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
+            Face(Reed->GetActorLocation());
+            if(HeroTravel>20 || !WarnAtReed())return Finish(false,TEXT("rules-obstruction"));
+            BeforeStep=LastH;Phase=70;Photo(TEXT("BlockedAim"),Reed->GetActorLocation());return true;
+        }
+        if(Phase==70)
+        {
+            if(!ChooseWorker() || !CFInputQA::Press(Hero,EKeys::T) || !CFInputQA::Press(Hero,EKeys::K) ||
+                !OnOrder() || Pet->Activity!=ECreatureActivity::Rest || !StepBesideReed(71))
+                return Finish(false,TEXT("rules-plan"));
+            return true;
+        }
+        if(Phase==71)
+        {
+            if(!OnOrder() || !PickupLedger() || Picked!=1 || HeroTravel>340)return Finish(false,TEXT("rules-trip"));
+            const int32 Result=Move();
+            if(Result<0)return Finish(false,TEXT("rules-walk"));
+            if(!Result)return true;
+            Face(Reed->GetActorLocation());
+            SideWalk=HeroTravel;
+            if(FVector::Dist2D(LastH,BeforeStep)<90 || Hero->TraceResource()!=Reed.Get() || !Reed->CanReach(Hero,300))
+            {
+                FHitResult View,Body;
+                FCollisionQueryParams Ray(SCENE_QUERY_STAT(SideSight),false,Hero);
+                const auto Eye=Hero->FirstPersonCamera->GetComponentLocation();
+                World->LineTraceSingleByChannel(View,Eye,Eye+Hero->FirstPersonCamera->GetForwardVector()*340,ECC_Visibility,Ray);
+                World->LineTraceSingleByChannel(Body,LastH,Reed->GetActorLocation(),ECC_Visibility,Ray);
+                UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_SIDE_BLOCK camera=%s body=%s impact=%s eye=%s step=%.1f"),
+                    *GetNameSafe(View.GetActor()),*GetNameSafe(Body.GetActor()),*View.ImpactPoint.ToString(),*Eye.ToString(),SideWalk);
+                return Finish(false,TEXT("rules-side"));
+            }
+            UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_VIEW_SIDE PASS camera=reed reach=1 held=1 reed=6 step=%.1f"),SideWalk);
+            Phase=72;Photo(TEXT("ClearAim"),Reed->GetActorLocation());return true;
+        }
+        if(HeroTravel-SideWalk>20)return Finish(false,TEXT("rules-stationary"));
+        if(Phase==7 || Phase==72)
         {
             if(LastTime-At<.5 || UNavigationSystemV1::IsNavigationBeingBuiltOrLocked(World))return true;
             if(!PickupLedger() || !OnOrder() || !CheckBadPickups())return Finish(false,TEXT("rules-reject"));
             Face(Reed->GetActorLocation());
-            if(Hero->TraceResource()!=Reed.Get() || !CFInputQA::ShiftPress(Hero,EKeys::E) ||
-                !Hero->Feedback.Contains(TEXT("先用L")) || !OnOrder() || !ChooseWorker())return Finish(false,TEXT("rules-no-worker"));
+            if(Hero->TraceResource()!=Reed.Get())return Finish(false,TEXT("rules-sight"));
+            if(!CFInputQA::ShiftPress(Hero,EKeys::E))return Finish(false,TEXT("rules-press"));
+            if(!Hero->Feedback.Contains(TEXT("先用L")) || !OnOrder())return Finish(false,TEXT("rules-no-worker"));
+            if(!ChooseWorker())return Finish(false,TEXT("rules-select"));
             Face(Reed->GetActorLocation());
             if(!CFInputQA::Press(Hero,EKeys::E) || !Hero->Feedback.Contains(TEXT("保留单趟备料")) ||
                 !PickupLedger() || !OnOrder())return Finish(false,TEXT("rules-keep"));
@@ -323,11 +404,20 @@ struct FPickupChecks : FPatioPickup
             if(!Hero->SaveProgress(TEXT("PickupRecall")) || !ReloadPickup(TEXT("PickupBreak")) ||
                 !OnOrder() || !PickupLedger() || !ChooseWorker() || !CFInputQA::Press(Hero,EKeys::Z) ||
                 !Released(0))return Finish(false,TEXT("rules-recover"));
-            Phase=17;Photo(TEXT("TakeTrip"),LastP);return true;
+            Phase=17;FollowAt=LastTime;Photo(TEXT("TakeTrip"),LastP);return true;
         }
         Face(Reed->GetActorLocation());
-        if(Hero->TraceResource()!=Reed.Get() || !CFInputQA::ShiftPress(Hero,EKeys::E) ||
-            !Hero->Feedback.Contains(TEXT("请先在自建制作台")) || !Released(0) ||
+        // Z 恢复跟随后，伙伴可能正从镜头前走向队形。只允许这位伙伴自然让开，
+        // 玩家保持原地，在视线恢复前不发送任何派工按键。
+        if(!Released(0) || LastTime-FollowAt>3)return Finish(false,TEXT("rules-follow"));
+        if(Hero->TraceCreature()==Pet.Get())
+        {
+            if(Phase==17)UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_REAIM worker=1 pet=%s hero=%s"),*LastP.ToString(),*LastH.ToString());
+            Phase=73;return true;
+        }
+        if(Hero->TraceResource()!=Reed.Get())return Finish(false,TEXT("rules-aim-again"));
+        UE_LOG(LogTemp,Display,TEXT("CF_PICKUP_REAIM PASS visible=1 crossed=%d seconds=%.3f hero=%.1f"),Phase==73,LastTime-FollowAt,HeroTravel-SideWalk);
+        if(!CFInputQA::ShiftPress(Hero,EKeys::E) || !Hero->Feedback.Contains(TEXT("请先在自建制作台")) || !Released(0) ||
             !CFInputQA::Press(Hero,EKeys::E) || Pet->GetFieldResource()!=Reed.Get() || Pet->Cargo->HasOrder() ||
             Pet->Activity!=ECreatureActivity::Work || !CFInputQA::Press(Hero,EKeys::F) || !Released(0) ||
             !Hero->SaveProgress(TEXT("PatioRetrieved")) || !ReloadPickup(TEXT("PatioRetrieved")) ||

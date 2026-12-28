@@ -183,7 +183,7 @@ struct FPatioSupply : FPatioAssist
 
     // 仅在专用受阻测试中放置实体挡板。与伙伴备料共用网格和碰撞。
     TWeakObjectPtr<AStaticMeshActor> GatherScreen;
-    AStaticMeshActor* BlockBank(const FVector& Radial)
+    AStaticMeshActor* BlockBank(const FVector& Radial,double Offset=90)
     {
         auto* Block=World->SpawnActor<AStaticMeshActor>();
         if(!Block)return nullptr;
@@ -191,7 +191,7 @@ struct FPatioSupply : FPatioAssist
         Mesh->SetMobility(EComponentMobility::Movable);
         Mesh->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Cube.Cube")));
         Mesh->SetCollisionProfileName(TEXT("BlockAll"));
-        const FVector Center=Reed->GetActorLocation()+Radial*90+FVector(0,0,40);
+        const FVector Center=Reed->GetActorLocation()+Radial*Offset+FVector(0,0,40);
         Block->SetActorTransform(FTransform(Radial.Rotation(),Center,FVector(.20,.74,1.8)));
         GatherScreen=Block;
         return Block;

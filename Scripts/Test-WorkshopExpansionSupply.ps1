@@ -10,7 +10,7 @@ param(
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
     [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
-    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','Share','Stop','Late','Screen','HandScreen','GateCancel','GateStock','GateDone','GateMeal','Gate','LatchWood','LatchMove','LatchFit','LatchOpen','LatchFinish','LatchCancel','MealPack','MealServe','MealRecall','MealReturn','MealAfter','MealRules','MealFull','MealPre','MealRest','LatchTake','CrewCarry','CrewUndo','CrewWait','CrewFinish','CrewOpen','CrewFault','CrewWest','DuoGap','DuoPick','DuoDone','DuoCancel','DuoRecall','DuoShare','DuoFull','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify')][string]$PatioSupply,
+    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','PickupSight','NearScreen','Share','Stop','Late','Screen','HandScreen','GateCancel','GateStock','GateDone','GateMeal','Gate','LatchWood','LatchMove','LatchFit','LatchOpen','LatchFinish','LatchCancel','MealPack','MealServe','MealRecall','MealReturn','MealAfter','MealRules','MealFull','MealPre','MealRest','LatchTake','CrewCarry','CrewUndo','CrewWait','CrewFinish','CrewOpen','CrewFault','CrewWest','DuoGap','DuoPick','DuoDone','DuoCancel','DuoRecall','DuoShare','DuoFull','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify')][string]$PatioSupply,
     [switch]$Resume,
     [switch]$Preview,
     [switch]$QuickLoad,
@@ -126,10 +126,12 @@ if($PatioSupply){
         'GateMeal' {'消耗两份旧墙退料制粮，玩家和工人穿过新门，唯一饥饿伙伴取食、农工返岗并读回'}
         'Gate' {'从四份建材档原位改建北墙，制作台交四份、旧墙承重、等料保存'}
         'Screen' {'实体遮挡专项：先确认被挡，原伙伴自行走至侧面再采集'}
+        'NearScreen' {'近岸实体遮挡：原尺寸挡板留足双方间隙，备料伙伴绕行再采一份'}
         'Late' {'回程途中玩家补一份，伙伴限量入台，存档后取回多余纤维'}
         'Share' {'伙伴已有一份，玩家手采再送回一份，交货不多采'}
         'Stop' {'玩家撤销委托，保留已采资源，重下同配方不续旧任务'}
         'PickupRules' {'单趟备料损坏读写、普通派工保护、休息召回和直接取回'}
+        'PickupSight' {'近岸伙伴挡住资源：派工和采集不穿透，侧移后验证备料、休息与召回'}
         'Pickup' {'原栅栏完工后，单选伙伴并选台，走到河边派单趟备料，采到第一份纤维'}
         'Return' {'单趟采集中独立恢复，采到第二份即送回制作台，走上归途后保存'}
         'Fulfill' {'单趟回程独立恢复，原台交货跟随，玩家再派工编织建材，原屋和存档读回'}
@@ -168,11 +170,13 @@ try {
     if($PatioSupply){
         $argsList+='-CFPatioSupply'
         if($PatioSupply -in @('Pickup','Return','Fulfill')){$argsList+='-CFPatioPickup'}
-        if($PatioSupply -eq 'Screen'){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioScreen','-CFRenovationTrace')}
+        if($PatioSupply -in @('Screen','NearScreen')){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioScreen','-CFRenovationTrace')}
+        if($PatioSupply -eq 'NearScreen'){$argsList+='-CFPatioNearScreen'}
         if($PatioSupply -eq 'Late'){$argsList+='-CFPatioLate'}
         if($PatioSupply -in @('Share','Stop','Late')){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioGap')}
         if($PatioSupply -eq 'Stop'){$argsList+='-CFPatioStop'}
-        if($PatioSupply -eq 'PickupRules'){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioPickupRules')}
+        if($PatioSupply -in @('PickupRules','PickupSight')){$argsList+=@('-CFPatioPickup','-CFPatioOne','-CFPatioPickupRules')}
+        if($PatioSupply -eq 'PickupSight'){$argsList+='-CFPatioPickupSight'}
         if($PatioSupply -eq 'Return'){$argsList+='-CFPatioOne'}
         if($PatioSupply -eq 'Fulfill'){$argsList+='-CFPatioLoaded'}
         if($PatioSupply -eq 'Crossing'){$argsList+=@('-CFPatioCrossing','-CFPatioLoad','-CFFarmApproachTrace')}
@@ -539,9 +543,10 @@ try {
         'CF_PASSAGE_DROP PASS held=0 paid=4'
         'CF_PASSAGE_WAIT PASS paid=4 table=0 missing=4 work=0 refund=0 blocked=1 trips=2'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=north-half'
-    }elseif($PatioSupply -eq 'Screen'){
+    }elseif($PatioSupply -in @('Screen','NearScreen')){
         $done='PatioSideGather'
         'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        if($PatioSupply -eq 'NearScreen'){'CF_PICKUP_CLOSE PASS no_overlap=1'}
         'CF_PICKUP_SCREEN PASS blocked=1 held=1 reed=6'
         'CF_GATHER_SIDE blocker=StaticMeshActor'
         'CF_PICKUP_HARVEST PASS taken=2 held=2 reed=5'
@@ -565,10 +570,15 @@ try {
         'CF_PICKUP_CHANGE PASS cancel=1 byHand=1 held=1 table=0 reed=5'
         'CF_PICKUP_SHARED PASS cancel=1 table=0 bag=2 held=0 reed=5 xpGain=1 follow=1 saved=1'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-stopped'
-    }elseif($PatioSupply -eq 'PickupRules'){
+    }elseif($PatioSupply -in @('PickupRules','PickupSight')){
         $done='PatioRetrieved'
         'CF_PICKUP_LOAD PASS count=1 returning=0 revision=4'
+        if($PatioSupply -eq 'PickupSight'){
+            'CF_PICKUP_VIEW PASS camera=worker body=worker keys=3 held=1 reed=6 farmer=1'
+            'CF_PICKUP_VIEW_SIDE PASS camera=reed reach=1 held=1 reed=6'
+        }
         'CF_PICKUP_INVALID PASS read=22 write=3 unchanged=1'
+        'CF_PICKUP_REAIM PASS visible=1'
         'CF_PICKUP_RULES PASS protected=1 rest=1 recall=1 recover=1 duplicate=0 regular=1 bag=1 held=0 reed=6'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-retrieved'
     }elseif($PatioSupply -eq 'Return'){
@@ -846,11 +856,12 @@ try {
         elseif($PatioSupply -eq 'GateDone'){$scenes=@('GateResumed','GateRefund')}
         elseif($PatioSupply -eq 'GateMeal'){$scenes=@('GateFood','GatePantry','GateTogether')}
         elseif($PatioSupply -eq 'Gate'){$scenes=@('GatePrice','GatePlan','GateWait')}
-        elseif($PatioSupply -eq 'Screen'){$scenes=@('Screen','SideGather')}
+        elseif($PatioSupply -in @('Screen','NearScreen')){$scenes=@('Screen','SideGather')}
         elseif($PatioSupply -eq 'Late'){$scenes=@('HandFiber','WaitingTrip','OneLeft','SpareFiber','TwoHere')}
         elseif($PatioSupply -eq 'Share'){$scenes=@('HandFiber','WaitingTrip','OneLeft','TwoHere')}
         elseif($PatioSupply -eq 'Stop'){$scenes=@('HandFiber','WaitingTrip','NewOrder','BothBack')}
         elseif($PatioSupply -eq 'PickupRules'){$scenes=@('KeepTrip','RestTrip','TakeTrip')}
+        elseif($PatioSupply -eq 'PickupSight'){$scenes=@('BlockedAim','ClearAim','KeepTrip','RestTrip','TakeTrip')}
         elseif($PatioSupply -eq 'Return'){$scenes=@('FirstFiber','OnRoad')}
         elseif($PatioSupply -eq 'Fulfill'){$scenes=@('ReadyAgain','SecondWeave','WovenAgain')}
         elseif($PatioSupply -eq 'Brush'){$scenes=@('BlockedBrush','ClearBrush')}

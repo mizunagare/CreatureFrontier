@@ -7,6 +7,19 @@
 #include "ResourceDefinition.h"
 #include "InventoryComponent.h"
 #include "ResearchComponent.h"
+#include "CreatureCharacter.h"
+#include "CompanionCargoComponent.h"
+
+bool ACFPlayerCharacter::WarnPickupInView(const ACreatureCharacter* Aimed)
+{
+    // 只处理实际瞄准的自家备料伙伴。不能穿过它采集，也不要误派附近的其他工人。
+    if(!IsValid(Aimed) || Aimed->Tamer!=GetController() || !Aimed->Cargo->IsPickup() ||
+        Aimed->Health<=0 || GetDistanceTo(Aimed)>300)return false;
+    const auto* Node=Aimed->GetFieldResource();
+    if(!IsValid(Node) || GetDistanceTo(Node)>300 || Aimed->GetDistanceTo(Node)>220)return false;
+    Feedback=TEXT("瞄准的是备料伙伴，原任务已保留\n请侧移一步，瞄准资源再操作");
+    return true;
+}
 
 AResourceNode* ACFPlayerCharacter::TraceResource() const
 {
@@ -31,5 +44,5 @@ void ACFPlayerCharacter::GatherAimedResource()
         else if(Node->HarvestCooldown>0)Feedback=TEXT("资源正在恢复，保持瞄准并按住M");
         else Feedback=TEXT("未能采集，资源未扣除");
     }
-    else Feedback=TEXT("瞄准3米内资源，按住M采集，松开停止");
+    else if(!WarnPickupInView(TraceCreature()))Feedback=TEXT("瞄准3米内资源，按住M采集，松开停止");
 }

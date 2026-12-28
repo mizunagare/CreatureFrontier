@@ -31,6 +31,7 @@ void ACFPlayerCharacter::CommandCraftRelief()
         Follower->Cargo->BeginPickup(Node,GetDeliveryWorkshop(),this);
         return;
     }
+    if(WarnPickupInView(TraceCreature()))return;
     AWorkStation* Bench=TraceFacility();
     if(IsValid(Bench) && Bench->RequiredSpecialty==EWorkSpecialty::Feeding)
     {
