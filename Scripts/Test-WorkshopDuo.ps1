@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$ReadInputPath,
     [string]$BuildRoot='',
+    [switch]$FarmRelief,
     [ValidateSet('960x540','1280x720')][string]$Resolution='1280x720'
 )
 $ErrorActionPreference='Stop'
@@ -31,19 +32,31 @@ $steps=@(
     @('Bare','Gap'),
     @('BareDone','Bare')
 )
+if($FarmRelief){
+    $steps+=@(
+        @('Guard','Gap'),
+        @('Sow','Gap'),
+        @('Harvest','Sow'),
+        @('Pantry','Harvest'),
+        @('Move','Sow'),
+        @('Moved','Move')
+    )
+}
 $inputs=@{Start=$source}
 $hashes=@{Start=$sourceHash}
 $results=@()
 foreach($step in $steps){
     $name,$parent=$step
     $mode='Duo'+$name
-    $preview=$name -in @('Gap','Pick','Done','Cancel','Share','Full')
+    $preview=$name -in @('Gap','Pick','Done','Cancel','Share','Full','Sow','Harvest')
     $params=@{
         PatioSupply=$mode;ReadInputPath=$inputs[$parent];BuildRoot=$BuildRoot
+        FarmRelief=($FarmRelief -and $name -ne 'Gap')
         Preview=$preview;Resolution=$Resolution;Trace=$true;PassThru=$true
     }
     $row=& (Join-Path $PSScriptRoot 'Test-WorkshopExpansionSupply.ps1') @params
     if(@($row).Count -ne 1 -or !$row.Pass -or $row.PatioSupply -ne $mode -or $row.BuildSHA256 -ne $buildHash -or
+       $row.FarmRelief -ne $params.FarmRelief -or
        $row.Source -ne $inputs[$parent] -or $row.SourceSHA256 -ne $hashes[$parent] -or
        $row.OutputSHA256 -ne (Get-FrontierBuildFingerprint -LiteralPath $row.Generated)){
         throw ('分支来源、结果或程序不符：'+$mode)

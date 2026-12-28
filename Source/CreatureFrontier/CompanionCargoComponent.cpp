@@ -57,12 +57,20 @@ bool UCompanionCargoComponent::AssignDestination(AActor* Crate,ACFPlayerCharacte
 }
 void UCompanionCargoComponent::CancelOrder()
 {
-    PickupLimit=0;PickupRecipe=NAME_None;PickupSiteId.Invalidate();Destination.Reset();
+    PickupLimit=0;PickupRecipe=NAME_None;PickupSiteId.Invalidate();PickupFarm.Reset();Destination.Reset();
     bOrdered=false;bReturning=false;bFull=false;Expires=0;Retry=0;
 }
 bool UCompanionCargoComponent::ValidateOrder()
 {
     auto* Pet=Cast<ACreatureCharacter>(GetOwner());
+    if(HasFarmShift() && !ReturnFarm())
+    {
+        EndPickup();
+        if(Pet && Pet->Tamer)
+            if(auto* Hero=Cast<ACFPlayerCharacter>(Pet->Tamer->GetPawn()))
+                Hero->Feedback=Count()?TEXT("原农圃失效，农工改为跟随，Z取回已采材料"):TEXT("原农圃失效，农工已停止补料并跟随");
+        return false;
+    }
     if(!bOrdered || (GetDestination() && Pet && IsValid(Pet->GetFieldResource()) && !Pet->GetFieldResource()->IsActorBeingDestroyed())) return true;
     if(Pet) { Pet->StopNavigation(); Pet->SetActivity(ECreatureActivity::Follow); Pet->bResumeWorkAfterRest=false; }
     CancelOrder(); return false;
@@ -85,8 +93,9 @@ bool UCompanionCargoComponent::TickDelivery(float DeltaSeconds,ACFPlayerCharacte
     const int32 Demand=IsPickup()?PickupDemand():Capacity;
     if(IsPickup() && (!Demand || (!Count() && (!Node || Node->Remaining<=0))))
     {
-        EndPickup();
-        Hero->Feedback=Count()?TEXT("已停止备料，靠近伙伴按Z取回资源"):
+        const bool ReturningToFarm=FinishSupply();
+        Hero->Feedback=ReturningToFarm?TEXT("本趟无需再采，农工正回原农圃"):
+            Count()?TEXT("已停止备料，靠近伙伴按Z取回资源"):
             Demand?TEXT("资源采空，伙伴恢复跟随"):TEXT("无需再备料，伙伴恢复跟随");
         return true;
     }
@@ -126,8 +135,9 @@ bool UCompanionCargoComponent::TickDelivery(float DeltaSeconds,ACFPlayerCharacte
             if(IsPickup())
             {
                 const bool Build=PickupSiteId.IsValid();
-                EndPickup();
-                Hero->Feedback=Count()?TEXT("已按缺口交料，Z取回多余资源"):
+                const bool ReturningToFarm=FinishSupply();
+                Hero->Feedback=ReturningToFarm?TEXT("建材已交到原台，农工正回原农圃\n施工伙伴会来领料"):
+                    Count()?TEXT("已按缺口交料，Z取回多余资源"):
                     Build?TEXT("建材已送到原台，采集伙伴恢复跟随\n施工伙伴会来领料，缺料可再派一趟"):
                     TEXT("本趟已交料，伙伴恢复跟随\n原台按E派工，其他原料请另备");
             }
@@ -173,7 +183,8 @@ FString UCompanionCargoComponent::Status() const
     {
         const int32 Needed=PickupDemand();
         if(Count()>Needed)return FString::Printf(TEXT("本趟带%d份，只需交%d份 | %s"),Count(),Needed,*State);
-        return FString::Printf(TEXT("%s %d/%d | %s"),PickupSiteId.IsValid()?TEXT("工地补料"):TEXT("单趟备料"),Count(),Needed,*State);
+        const TCHAR* Label=ReturnFarm()?TEXT("补料后回圃"):PickupSiteId.IsValid()?TEXT("工地补料"):TEXT("单趟备料");
+        return FString::Printf(TEXT("%s %d/%d | %s"),Label,Count(),Needed,*State);
     }
     return FString::Printf(TEXT("携带 %d/%d | %s | %s"),Count(),Capacity,*State,*UCraftingCatalog::FormatItems(Pet->CargoInventory->GetStacks()));
 }
@@ -193,6 +204,7 @@ void UCompanionCargoComponent::WriteSnapshot(FCreatureSaveRecord& Record) const
     else Record.DeliveryWorkshopId=Cast<AWorkStation>(Target)->PersistentId;
     Record.bReturningCargo=bReturning && Count()>0;
     Record.PickupRecipe=PickupRecipe;Record.PickupLimit=PickupLimit;Record.PickupSiteId=PickupSiteId;
+    if(const auto* Farm=ReturnFarm())Record.PickupFarmId=Farm->PersistentId;
 }
 bool UCompanionCargoComponent::ValidateSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,const FFacilitySaveRecord* Workshop)
 {
@@ -212,10 +224,11 @@ bool UCompanionCargoComponent::ValidateSnapshot(const FCreatureSaveRecord& Recor
         (Record.Activity!=ECreatureActivity::Work && !(Record.Activity==ECreatureActivity::Rest && Record.bResumeWorkAfterRest)))) return false;
     return true;
 }
-void UCompanionCargoComponent::RestoreSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,AWorkStation* Workshop)
+void UCompanionCargoComponent::RestoreSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,AWorkStation* Workshop,AWorkStation* Farm)
 {
     auto* Pet=Cast<ACreatureCharacter>(GetOwner()); Pet->CargoInventory->Restore(Record.CargoItems);
     Destination=Record.DeliveryWorkshopId.IsValid()?static_cast<AActor*>(Workshop):static_cast<AActor*>(Target);
     PickupLimit=Record.PickupLimit;PickupRecipe=Record.PickupRecipe;PickupSiteId=Record.PickupSiteId;
+    PickupFarm=Farm;
     bOrdered=Record.DeliveryCrateId.IsValid() || Record.DeliveryWorkshopId.IsValid(); bReturning=Record.bReturningCargo; bFull=false; Expires=0; Retry=0;
 }

@@ -139,6 +139,7 @@ FString ACreatureCharacter::GetGatheringStatus() const
             return TEXT("野外工作：背包已满，保留资源与工作进度 | F 取消");
         return (bGatheringActive?FString(TEXT("野外工作：采集中 | ")):FString(TEXT("野外工作：前往中/受阻，单次尝试8秒 | ")))+Field->GetStatus()+TEXT(" | F 取消");
     }
+    if(Cargo->CanBorrowFarmer())return TEXT("空圃待命 | 选制作台后可临时补工地材料");
     if(Activity!=ECreatureActivity::Work || !WorkSite || WorkSite->RequiredSpecialty==EWorkSpecialty::Farming ||
         WorkSite->RequiredSpecialty==EWorkSpecialty::Transport || WorkSite->RequiredSpecialty==EWorkSpecialty::Feeding) return FString();
     if(auto* Node=GatherTarget.Get())

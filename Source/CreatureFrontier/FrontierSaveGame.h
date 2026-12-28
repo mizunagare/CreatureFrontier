@@ -17,7 +17,7 @@ class UCreatureDefinition;
 class UResourceDefinition;
 
 // 写盘与当前版本上限共用；历史迁移边界继续使用其原始版本号。
-inline constexpr int32 FrontierCurrentSaveVersion=42;
+inline constexpr int32 FrontierCurrentSaveVersion=43;
 
 USTRUCT()
 struct FResourceSaveRecord
@@ -83,6 +83,8 @@ struct FCreatureSaveRecord
     UPROPERTY() FName PickupRecipe;
     UPROPERTY() int32 PickupLimit=0;
     UPROPERTY() FGuid PickupSiteId;
+    // 仅借调农工为工地补料时写入。老档和普通跟随伙伴都不推断返岗意图。
+    UPROPERTY() FGuid PickupFarmId;
     UPROPERTY() bool bReturningCargo=false;
     UPROPERTY() FName EncounterId;
     UPROPERTY() bool bAlpha = false;
@@ -119,6 +121,8 @@ struct FFacilitySaveRecord
     UPROPERTY() FGuid CraftHelperId;
     UPROPERTY() FGuid CraftReturnPostId;
     UPROPERTY() FGuid CraftCollectorId;
+    // 修订 6：与备料伙伴的原农圃成对保存，避免损坏时悄悄改为普通跟随。
+    UPROPERTY() FGuid CollectorFarmId;
     UPROPERTY() FName CraftRecipe;
     UPROPERTY() float CraftWork=0;
     // 设施物资独立修订；旧档默认空库存，不从玩家背包复制或补发。

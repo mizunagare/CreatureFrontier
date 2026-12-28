@@ -270,7 +270,7 @@ FString AHomeModule::ConstructionStatus(const ACFPlayerCharacter* Viewer) const
                 if(Collector && Collector->Cargo->PickupSite()==PersistentId)
                     Action=Collector->Cargo->Status();
                 else if(!Supply.OrderShort && !Collector && Workshop && !Workshop->GetCraftHelper() && Supply.Demand().SingleSite==PersistentId)
-                    Action=TEXT("原台C再E存料，或V选台\nL选空手跟随伙伴，对材料点Shift+E");
+                    Action=TEXT("原台C再E存料，或V选台\nL选跟随或空圃农工，对材料点Shift+E");
             }
         }
         else if(Definition && StorageInventory->Count(EFrontierItem::Material)<Definition->MaterialCost && Stock==0){State=TEXT("缺料等待 | 原箱材料0");Action=TEXT("E开原箱存材料，自动继续");}

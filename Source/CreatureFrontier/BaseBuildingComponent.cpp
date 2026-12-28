@@ -1,5 +1,6 @@
 #include "BaseBuildingComponent.h"
 #include "ConstructionSupply.h"
+#include "CompanionCargoComponent.h"
 #include "FrontierChinese.h"
 #include "CraftingCatalog.h"
 #include "FarmCropComponent.h"
@@ -250,7 +251,11 @@ bool UBaseBuildingComponent::DismantleStation(AWorkStation* Station)
                 It->ConstructionSourceKind==FConstructionSupply::WorkshopKind && It->ConstructionCrateId==Station->PersistentId)
             {Hero->Feedback=TEXT("制作台仍在供料，请先召回工人或换料源");return false;}
     for(TActorIterator<ACreatureCharacter> It(GetWorld());It;++It)
+    {
         if(It->UsesMealStation(Station)){Hero->Feedback=TEXT("该设施正在送餐，请先按F召回送餐伙伴");return false;}
+        if(It->Cargo->ReturnFarm()==Station)
+        {Hero->Feedback=TEXT("农工正在补料，请等它返岗\n或单选这位伙伴按F召回再拆");return false;}
+    }
     const int32 Refund = GetCost(Station->RequiredSpecialty)/2;
     for(const auto& Stack:Station->CraftInventory->GetStacks())if(Stack.Value>0){Hero->Feedback=TEXT("拆除前请取出制作设施里的原料和产物");return false;}
     if (Station->StoredFood > 0) { Hero->Feedback = TEXT("拆除前请按O取出设施里的食物"); return false; }

@@ -13,11 +13,12 @@ bool AWorkStation::ValidateCraft(const FFacilitySaveRecord& Record)
 {
     if(Record.CraftStockRevision>1 || !UInventoryComponent::Validate(Record.CraftStock) ||
         ((Record.CraftStockRevision==0 || Record.Specialty!=EWorkSpecialty::Crafting) && Record.CraftStock.Num()!=0))return false;
-    if(Record.CraftRevision<0 || Record.CraftRevision>5 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
+    if(Record.CraftRevision<0 || Record.CraftRevision>6 || !FMath::IsFinite(Record.CraftWork) || Record.CraftWork<0 || Record.CraftWork>RequiredCraftWork)return false;
+    if((Record.CraftRevision==6)!=Record.CollectorFarmId.IsValid())return false;
     if((Record.CraftRevision>=4)!=Record.CraftCollectorId.IsValid())return false;
     if((Record.CraftRevision==3)!=Record.CraftHelperId.IsValid() || (Record.CraftRevision==3)!=Record.CraftReturnPostId.IsValid())return false;
     // 给工地补料时允许没有配方；若同时有配方，必须是台内取料的委托。
-    const bool Construction=Record.CraftRevision==5;
+    const bool Construction=Record.CraftRevision==5 || Record.CraftRevision==6;
     if(Construction && (Record.Specialty!=EWorkSpecialty::Crafting || Record.CraftStockRevision!=1))return false;
     const bool Local=Construction ? !Record.CraftRecipe.IsNone() : Record.CraftRevision>=2;
     if(Record.bCraftUsesLocalStock!=Local || (Local && (Record.CraftStockRevision!=1 || Record.CraftRecipe.IsNone())))return false;

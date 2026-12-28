@@ -27,6 +27,9 @@ public:
     bool AssignWorkshop(AWorkStation* Workshop,ACFPlayerCharacter* Hero);
     bool IsPickup() const { return PickupLimit>0; }
     FGuid PickupSite() const { return PickupSiteId; }
+    AWorkStation* ReturnFarm() const;
+    bool HasFarmShift() const { return !PickupFarm.IsExplicitlyNull(); }
+    bool CanBorrowFarmer() const;
     bool BeginPickup(AResourceNode* Node,AWorkStation* Workshop,ACFPlayerCharacter* Hero);
     void EndPickup();
     static ACreatureCharacter* Collector(const AWorkStation* Workshop);
@@ -38,13 +41,15 @@ public:
     bool Recover(ACFPlayerCharacter* Hero);
     FString Status() const;
     void WriteSnapshot(FCreatureSaveRecord& Record) const;
-    void RestoreSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,AWorkStation* Workshop=nullptr);
+    void RestoreSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,AWorkStation* Workshop=nullptr,AWorkStation* Farm=nullptr);
     static bool ValidateSnapshot(const FCreatureSaveRecord& Record,AHomeModule* Target,const FFacilitySaveRecord* Workshop=nullptr);
 private:
     friend class AResourceNode;
     // 一趟只认下令时的制作台、委托和可选的工地，不因玩家取料而增加上限。
     FName PickupRecipe;
     FGuid PickupSiteId;
+    TWeakObjectPtr<AWorkStation> PickupFarm;
+    bool FinishSupply();
     int32 PickupLimit=0;
     int32 PickupDemand() const;
     bool Receive(EFrontierItem Item);

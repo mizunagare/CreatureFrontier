@@ -88,7 +88,7 @@ FString ACFPlayerCharacter::GetDeliverySelectionStatus() const
             if(Pending.Shortfall && Pending.SingleSite.IsValid() && (!Collector || Collector->Cargo->PickupSite()==Pending.SingleSite))
             {
                 const FString NextStep=Collector?Collector->Cargo->Status():
-                    FString::Printf(TEXT("工地缺%d | L选跟随伙伴，材料点Shift+E"),Pending.Shortfall);
+                    FString::Printf(TEXT("工地缺%d | L选跟随或空圃农工，材料点Shift+E"),Pending.Shortfall);
                 return FString::Printf(TEXT("已选制作台：可用%d | 委托留%d\n%s"),Supply.Available(),Supply.Reserved,*NextStep);
             }
         }
@@ -256,6 +256,13 @@ bool ACFPlayerCharacter::SaveProgress(const FString& Slot)
             {
                 Record.CraftRevision=Collector->Cargo->PickupSite().IsValid()?5:4;
                 Record.CraftCollectorId=Collector->PersistentId;
+                if(Collector->Cargo->HasFarmShift())
+                {
+                    const auto* Farm=Collector->Cargo->ReturnFarm();
+                    if(!Farm){Feedback=TEXT("保存失败：借调的原农圃无效，原存档未覆盖");return false;}
+                    Record.CraftRevision=6;
+                    Record.CollectorFarmId=Farm->PersistentId;
+                }
             }
             // 不能让无效加工状态覆盖玩家上一次可用存档。
             if(!AWorkStation::ValidateCraft(Record))
@@ -560,8 +567,13 @@ bool ACFPlayerCharacter::LoadProgress(const FString& Slot)
         Pet->bResumeWorkAfterRest = Record.bResumeWorkAfterRest && Record.bOwned && Pet->Health > 0 && Pet->Activity == ECreatureActivity::Rest &&
             (Pet->HasMealRun() || Pet->Construction->GetSite() || Pet->GetFieldResource() || (IsValid(Pet->WorkSite) && Pet->WorkSite->RequiredSpecialty != EWorkSpecialty::Feeding));
         AWorkStation* DeliveryWorkshop=nullptr;
-        for(auto* Facility:RestoredBuilt)if(Facility->PersistentId==Record.DeliveryWorkshopId){DeliveryWorkshop=Facility;break;}
-        Pet->Cargo->RestoreSnapshot(Record,HomeRestore.Find(Record.DeliveryCrateId),DeliveryWorkshop);
+        AWorkStation* PickupFarm=nullptr;
+        for(auto* Facility:RestoredBuilt)
+        {
+            if(Facility->PersistentId==Record.DeliveryWorkshopId)DeliveryWorkshop=Facility;
+            if(Facility->PersistentId==Record.PickupFarmId)PickupFarm=Facility;
+        }
+        Pet->Cargo->RestoreSnapshot(Record,HomeRestore.Find(Record.DeliveryCrateId),DeliveryWorkshop,PickupFarm);
         for (const auto& Bench:Save->Facilities)
             if (Bench.CraftRevision==3 && Bench.CraftHelperId==Record.Id)
                 for (auto* Post:RestoredBuilt)

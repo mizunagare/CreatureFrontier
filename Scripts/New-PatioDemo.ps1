@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory)][string]$BuildRoot,
-    [Parameter(Mandatory)][ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
+    [ValidateCount(5,10)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$Runs,
     [ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string]$RestRun,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$RestockRuns,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$PickupRuns,
@@ -8,10 +8,15 @@ param(
     [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$LatchRuns,
     [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$MealRuns,
     [ValidateCount(4,4)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$CrewRuns,
-    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$DuoRuns
+    [ValidateCount(3,3)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$DuoRuns,
+    [ValidateCount(5,5)][ValidatePattern('^\d{8}-\d{6}-[a-f0-9]{8}$')][string[]]$FarmRuns
 )
 $ErrorActionPreference='Stop'
-if($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
+if($FarmRuns){
+    if($Runs -or $RestRun -or $RestockRuns -or $PickupRuns -or $PassageRuns -or $LatchRuns -or $MealRuns -or $CrewRuns -or $DuoRuns){
+        throw '返圃试玩是独立分支，只需提供本次缺料、在途、返岗、留种和收获五段记录'
+    }
+}elseif($Runs.Count -notin @(5,7,10)){throw '请提供完整的侧院五段、帮工七段或制作台供料十段记录'}
 if($RestRun -and $Runs.Count -ne 10){throw '携料休息只能接续第九段在途存档，请提供完整十段记录'}
 if($RestockRuns -and !$RestRun){throw '补料三段需要同时提供完整十段和第十一段携料休息'}
 if($PickupRuns -and !$RestockRuns){throw '单趟备料必须从第十四段的原栅栏建成档接续'}
@@ -26,7 +31,8 @@ $BuildRoot=(Resolve-Path -LiteralPath $BuildRoot).ProviderPath
 $launcher=Join-Path $BuildRoot 'CreatureFrontier.exe'
 $exe=Join-Path $BuildRoot 'CreatureFrontier/Binaries/Win64/CreatureFrontier.exe'
 $buildHash=Get-FrontierBuildFingerprint $exe
-$demo=Join-Path (Split-Path $BuildRoot -Parent) 'PatioDemo'
+$demoName=if($FarmRuns){'FarmDemo'}else{'PatioDemo'}
+$demo=Join-Path (Split-Path $BuildRoot -Parent) $demoName
 if((Split-Path $BuildRoot -Leaf) -ne 'Windows' -or !(Test-Path -LiteralPath $launcher -PathType Leaf)){throw '需要完整的 Windows 开发包'}
 if(Test-Path -LiteralPath $demo){throw '已有试玩进度，拒绝覆盖'}
 $chapters=@(
@@ -36,6 +42,16 @@ $chapters=@(
     @{Folder='PatioHarvest';Title='04 收获入仓，进屋取粮'},
     @{Folder='PatioDinner';Title='05 粮食在背包，继续自由生活'}
 )
+if($FarmRuns){
+    # 同一缺料档两条独立路线。留种从缺料重新出发，不接已返岗的完工档。
+    $chapters=@(
+        @{Folder='PatioDuoGap';Title='34 装门缺三份，去农圃找苔跳兽';Run=$FarmRuns[0];Supply='DuoGap'},
+        @{Folder='PatioDuoHaul';Title='37 苔跳兽送完门料会回农圃';Run=$FarmRuns[1];Parent=0;Supply='DuoPick'},
+        @{Folder='PatioDuoDone';Title='38 木门装好，农工已经返岗';Run=$FarmRuns[2];Parent=1;Supply='DuoDone'},
+        @{Folder='PatioFarmSeeded';Title='39 等苔跳兽送完门料回来播种';Run=$FarmRuns[3];Parent=0;Supply='DuoSow'},
+        @{Folder='PatioFarmFed';Title='40 农圃已收获，按 O 取粮';Run=$FarmRuns[4];Parent=3;Supply='DuoHarvest'}
+    )
+}
 if($Runs.Count -ge 7){
     $chapters+=@(
         @{Folder='PatioHelping';Title='06 临时帮工中，观察自动返岗'},
@@ -129,8 +145,10 @@ for($i=0;$i -lt $chapters.Count;++$i){
        $result.PatioBlocked -ne 'False' -or $result.Entrance -ne 'False' -or $result.Resume -ne 'False' -or
        [string]$result.PatioAssist -ne $assistMode -or [string]$result.PatioSupply -ne $supplyMode -or
        $result.MealReturn -eq 'True' -or
-       $result.PatioProduce -ne ($i -gt 0 -and $i -lt 5).ToString() -or $result.PatioWorking -ne ($i -eq 2).ToString() -or
-       $result.PatioSeeds -ne ($i -eq 3).ToString() -or $result.PatioHarvest -ne ($i -eq 4).ToString()){
+       ($FarmRuns -and ($result.Preview -ne 'True' -or $result.FarmRelief -ne ($i -gt 0).ToString())) -or
+       (!$FarmRuns -and $result.FarmRelief -eq 'True') -or
+       $result.PatioProduce -ne (!$FarmRuns -and $i -gt 0 -and $i -lt 5).ToString() -or $result.PatioWorking -ne (!$FarmRuns -and $i -eq 2).ToString() -or
+       $result.PatioSeeds -ne (!$FarmRuns -and $i -eq 3).ToString() -or $result.PatioHarvest -ne (!$FarmRuns -and $i -eq 4).ToString()){
         throw ('构建或阶段不符：'+$run)
     }
     if((Get-FrontierBuildFingerprint $result.Source) -ne $result.SourceSHA256 -or

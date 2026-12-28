@@ -16,20 +16,30 @@ struct FPatioDoorCrew : FPatioLatch
             Site->ConstructionSourceKind==FConstructionSupply::WorkshopKind;
     }
 
-    bool DoorAccounts(bool Duo=false,bool NoOrder=false)
+    // 只有实采、做饭、制种与补种按键已经通过时才推进本分支账本。旧路线全部为零。
+    struct FFieldLedger
     {
+        int32 FiberTaken=0,MealsCooked=0,SeedBatches=0,Deposited=0,Harvests=0,Collected=0;
+    };
+    bool DoorAccounts(bool Duo=false,bool NoOrder=false,const FFieldLedger* Garden=nullptr)
+    {
+        const FFieldLedger Empty;
+        const auto& Field=Garden?*Garden:Empty;
         if(!Site.IsValid() || !West.IsValid() || West->DoorState!=(Step==EStep::WestOnly && Phase>=0?2:1) || !Trough.IsValid() || !Post.IsValid() ||
             !Supply.IsValid() || !Reed.IsValid() || !CheckPatio() || Crate->StorageInventory->Count(Material) ||
             Farmer->CarriedFood || Farmer->CarriedSeeds || Farmer->Cargo->Count()!=Farmer->CargoInventory->Count(Material) ||
             Pet->CarriedFood || Pet->CarriedSeeds || Pet->GetFieldResource() || Pet->HasMealRun() ||
             Pet->Cargo->HasOrder() || Pet->Cargo->Count()!=CarriedNow() || Pet->GetCraftReturnPost() ||
-            Trough->PersistentId!=TroughId || Trough->StoredFood || Post->PersistentId!=PostId || Farm->StoredFood ||
-            Reed->Remaining!=5 || Supply->Remaining!=4 || !Craft->GetActorTransform().Equals(SideBench(),.1) ||
-            Hero->Inventory->Count(Food) || Hero->Inventory->Count(Fiber) || Hero->Inventory->Count(Seeds) ||
+            Trough->PersistentId!=TroughId || Trough->StoredFood || Post->PersistentId!=PostId || Farm->StoredFood!=Field.Harvests-Field.Collected ||
+            Reed->Remaining!=5-Field.FiberTaken || Supply->Remaining!=4 || !Craft->GetActorTransform().Equals(SideBench(),.1) ||
+            Hero->Inventory->Count(Food)!=Field.MealsCooked-Field.SeedBatches+Field.Collected ||
+            Hero->Inventory->Count(Fiber)!=Field.FiberTaken-Field.SeedBatches ||
+            Hero->Inventory->Count(Seeds)!=3*Field.SeedBatches-Field.Deposited ||
+            (Garden && Farm->Crop->Seeds+int32(Farm->Crop->bPlanted)+Field.Harvests!=Field.Deposited) ||
             Craft->CraftInventory->Count(Fiber) || Craft->CraftInventory->Count(Seeds))return false;
 
         const int32 Harvested=5-Brush->Remaining;
-        if(Harvested<0 || Harvested>(Duo?3:0) || Farmer->Experience!=50+Harvested || Farmer->Cargo->Count()>Harvested)return false;
+        if(Harvested<0 || Harvested>(Duo?3:0) || Farmer->Experience!=50+Harvested+Field.Harvests || Farmer->Cargo->Count()>Harvested)return false;
         const bool ClosedJob=!Site->bUnderConstruction && Site->GetKind()==EHomeModuleKind::Door;
         const int32 Meals=Craft->CraftInventory->Count(Food);
         if(NoOrder)
@@ -48,7 +58,7 @@ struct FPatioDoorCrew : FPatioLatch
         }
         else if(Meals!=1 || Step!=EStep::Open || !FinalMeal())return false;
         if(Pet->Experience!=34+Meals || InBag()+TableStock()+CarriedNow()+Supplied()+2*Meals+
-            Site->PaidMaterials+(ClosedJob?4:0)+Farmer->Cargo->Count()!=22+Harvested)return false;
+            Site->PaidMaterials+(ClosedJob?4:0)+Farmer->Cargo->Count()+2*Field.MealsCooked!=22+Harvested)return false;
         if(!Site->bUnderConstruction)
         {
             Fitted=ClosedJob;

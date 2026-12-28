@@ -10,8 +10,9 @@ param(
     [switch]$PatioSeeds,
     [switch]$PatioHarvest,
     [ValidateSet('Start','Resume','Rules','Rest','Bank')][string]$PatioAssist,
-    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','PickupSight','NearScreen','Share','Stop','Late','Screen','HandScreen','GateCancel','GateStock','GateDone','GateMeal','Gate','LatchWood','LatchMove','LatchFit','LatchOpen','LatchFinish','LatchCancel','MealPack','MealServe','MealRecall','MealReturn','MealAfter','MealRules','MealFull','MealPre','MealRest','LatchTake','CrewCarry','CrewUndo','CrewWait','CrewFinish','CrewOpen','CrewFault','CrewWest','DuoGap','DuoPick','DuoDone','DuoCancel','DuoRecall','DuoShare','DuoFull','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify')][string]$PatioSupply,
+    [ValidateSet('Gather','Weave','Carry','Brush','Rules','Reserve','Wait','Refund','Break','Rest','Reassign','Crossing','Refill','Deposit','TakeBack','Pickup','Return','Fulfill','PickupRules','PickupSight','NearScreen','Share','Stop','Late','Screen','HandScreen','GateCancel','GateStock','GateDone','GateMeal','Gate','LatchWood','LatchMove','LatchFit','LatchOpen','LatchFinish','LatchCancel','MealPack','MealServe','MealRecall','MealReturn','MealAfter','MealRules','MealFull','MealPre','MealRest','LatchTake','CrewCarry','CrewUndo','CrewWait','CrewFinish','CrewOpen','CrewFault','CrewWest','DuoGap','DuoPick','DuoDone','DuoCancel','DuoRecall','DuoShare','DuoFull','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify','DuoGuard','DuoSow','DuoHarvest','DuoPantry','DuoMove','DuoMoved')][string]$PatioSupply,
     [switch]$Resume,
+    [switch]$FarmRelief,
     [switch]$Preview,
     [switch]$QuickLoad,
     [switch]$Entrance,
@@ -21,6 +22,8 @@ param(
     [ValidateSet('960x540','1280x720')][string]$Resolution='1280x720'
 )
 $ErrorActionPreference='Stop'
+if($FarmRelief -and ($PatioSupply -notlike 'Duo*' -or $PatioSupply -eq 'DuoGap')){throw '借调农工需要从缺料或在途档开始'}
+if(!$FarmRelief -and $PatioSupply -in @('DuoGuard','DuoSow','DuoHarvest','DuoPantry','DuoMove','DuoMoved')){throw '请添加 -FarmRelief 验证借调农工'}
 if($PatioHarvest -and ($PatioBlocked -or $PatioWorking -or $PatioSeeds)){throw '收粮后的存档只能作为独立起点'}
 if($PatioHarvest){$PatioProduce=$true}
 if($PatioBlocked -and ($PatioWorking -or $PatioSeeds)){throw '仅可读取一份原始受阻现场'}
@@ -36,7 +39,7 @@ if($Patio){
     $QuickLoad=$true
 }
 if($Resume){$Courtyard=$true}
-if($PatioSupply -in @('CrewWest','CrewFault','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify','DuoRecall','MealAfter','MealRules','MealFull','MealRest','MealPre') -and $Preview){throw '隔离规则及冷读复核不生成试玩画面'}
+if($PatioSupply -in @('CrewWest','CrewFault','DuoGuard','DuoPantry','DuoMove','DuoMoved','DuoFault','DuoRest','DuoResume','DuoStop','DuoBare','DuoBareDone','DuoVerify','DuoRecall','MealAfter','MealRules','MealFull','MealRest','MealPre') -and $Preview){throw '隔离规则及冷读复核不生成试玩画面'}
 if($PatioSupply -eq 'GateMeal'){$Trace=$true}
 if($MealReturn){
     if(!$Courtyard -or $Resume -or !$QuickLoad){throw '进食返程复现只接受指定的完整侧院快捷读档流程'}
@@ -91,6 +94,12 @@ if($PatioSupply){
         'CrewFault' {'独立装门故障档，拒绝异常读写并比对原存档'}
         'CrewCarry' {'第23段存入12份，留2份给做饭，原门框装门，第二批在途保存'}
         'DuoGap' {'工人运完三批，台内仅留两份做饭，原门框还差三份'}
+        'DuoGuard' {'隔离拒绝检查：种子、作物、存粮均保留工作'}
+        'DuoSow' {'河岸实采、做饭制种，农工外出时保护原圃并存一份种子'}
+        'DuoHarvest' {'带种档独立重启，运料、返岗、播种、收粮和装门'}
+        'DuoPantry' {'原圃粮食、完工门独立恢复，取粮一次，不重复'}
+        'DuoMove' {'携料期间搬迁已留种的原农圃，不换编号、不丢种子'}
+        'DuoMoved' {'搬迁档独立重启，农工只在新址播种、收粮'}
         'DuoPick' {'单选田间伙伴，真实走到灌木，按缺口采三份，在途保存'}
         'DuoDone' {'重启原台交料，首位伙伴继续施工，退回四份并保留做饭委托'}
         'DuoCancel' {'采集者带料时取消装门，退九份、恢复原门框、三份实物仅能取回一次'}
@@ -154,6 +163,8 @@ if($PatioSupply){
     }
 }
 $record=[ordered]@{PatioSupply=$PatioSupply;PatioAssist=$PatioAssist;PatioHarvest=[bool]$PatioHarvest;PatioBlocked=[bool]$PatioBlocked;PatioProduce=[bool]$PatioProduce;PatioWorking=[bool]$PatioWorking;PatioSeeds=[bool]$PatioSeeds;PatioRange=[bool]$PatioRange;Patio=[bool]$Patio;Entrance=[bool]$Entrance;Trace=[bool]$Trace;MealReturn=[bool]$MealReturn;Courtyard=[bool]$Courtyard;QuickLoad=[bool]$QuickLoad;Resume=[bool]$Resume;Preview=[bool]$Preview;Resolution=$Resolution;BuildSHA256=$hash;SourceSHA256=$sourceHash;Source=$ReadInputPath;BuildRoot=$BuildRoot;Scope=$scope;Log=$log}
+if($FarmRelief){$record.Scope='原农工临时补料（不先按 F 召回）：'+$scope}
+$record.FarmRelief=[bool]$FarmRelief
 try {
     [pscustomobject]$record | Export-Csv (Join-Path $run 'Run.csv') -NoTypeInformation
     $sourceSlot=if($QuickLoad){'FrontierSlot.sav'}else{'SeedSupplyInput.sav'}
@@ -162,6 +173,7 @@ try {
     if((Get-FrontierBuildFingerprint -LiteralPath $inputCopy) -ne $sourceHash){throw '来源副本校验失败'}
     $argsList=@('-CFWorkshopExpansionSupply','-nullrhi','-nosound','-unattended','-nop4',('-abslog="'+$log+'"'))
     $argsList+=('-UserDir="'+$userDir+'"')
+    if($FarmRelief){$argsList+='-CFFarmRelief'}
     if($Entrance){$argsList+=@('-CFWorkshopEntrance','-CFRenovationTrace','-CFFarmApproachTrace')}
     if($Trace){$argsList+=@('-CFRenovationTrace','-CFFarmApproachTrace','-CFFeedingApproachTrace')}
     if($QuickLoad){$argsList+='-CFWorkshopQuickLoad'}
@@ -241,6 +253,19 @@ try {
         if(!$loader.Success -or [IO.Path]::GetFullPath($loader.Groups[1].Value.Trim()).TrimEnd('\') -ne $saved){throw '未在独立用户目录完成暂停、确认和继续'}
     }
     $done=if($Courtyard){'WorkshopExpansionDone'}else{'WorkshopExpansionSupplied'}
+    if($PatioSupply -like 'Duo*' -and $PatioSupply -notin @('DuoGap','DuoVerify','DuoHarvest','DuoPantry','DuoMove','DuoMoved')){
+        $match=[regex]::Match($raw,'CF_DUO_SOURCE PASS version=(\d+) ')
+        $duoVersion=[int]$match.Groups[1].Value
+        if(!$match.Success -or $duoVersion -lt 42 -or $duoVersion -gt $currentVersion){throw '双伙伴来源版本不符'}
+        if($FarmRelief){
+            if($PatioSupply -in @('DuoPick','DuoBare','DuoGuard','DuoSow')){
+                if(!$raw.Contains('CF_FARM_SHIFT_SOURCE PASS assigned=1 linked=0 revision=2') -or
+                   !$raw.Contains('CF_FARM_SHIFT_SELECT PASS empty=1 at_post=1 recalled=0')){throw '未证明农工在岗且没有召回'}
+            }elseif($duoVersion -ne $currentVersion -or !$raw.Contains('CF_FARM_SHIFT_SOURCE PASS assigned=0 linked=1 revision=6')){
+                throw '借调档没有保留双向原圃关系'
+            }
+        }
+    }
     if($PatioSupply -like 'Meal*'){
         $sourceVersion=[regex]::Match($raw,'CF_MEAL_SOURCE PASS active=[01] packed=[01] version=(\d+) ')
         $minVersion=if($PatioSupply -in @('MealPack','MealRecall','MealRules')){39}else{40}
@@ -254,8 +279,35 @@ try {
         'CF_PICKUP_HARVEST PASS taken=1 held=1 reed=6'
         'CF_PICKUP_ONE PASS cargo=1 reed=6 table=0 returning=0'
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=patio-one'
+    }elseif($PatioSupply -eq 'DuoGuard'){
+        $done='PatioFarmGuard'
+        'CF_SHIFT_GUARD PASS seed=1 planted=1 food=1 unchanged=1'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=garden-guard'
+    }elseif($PatioSupply -eq 'DuoSow'){
+        $done='PatioFarmSeeded'
+        'CF_SHIFT_SEEDS PASS reed=4 bag=1 table=2 fiber=0 meal=0 seeds=3 paid=9'
+        'CF_DUO_ORDER PASS selected=1 bench=1 limit=3 door=1 keep=2'
+        'CF_SHIFT_SEEDED PASS guarded=1 deposited=1 carry=3 left=2 xp=53 bagSeeds=2'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=garden-seeded'
+    }elseif($PatioSupply -eq 'DuoMove'){
+        $done='PatioFarmMoved'
+        'CF_SHIFT_GARDEN PASS planted=0 seeds=1 food=0 bag=1 held=3 linked=1'
+        'CF_SHIFT_MOVE PASS same=1 kept=1 cargo=3 paid=9 distance=447.2'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=garden-moved'
+    }elseif($PatioSupply -in @('DuoHarvest','DuoMoved')){
+        if($PatioSupply -eq 'DuoMoved'){'CF_SHIFT_RELOCATED PASS same=1 old=0 new=1 food=1'}
+        $done='PatioFarmFed'
+        'CF_SHIFT_GARDEN PASS planted=0 seeds=1 food=0 bag=1 held=3 linked=1'
+        'CF_SHIFT_SPROUT PASS returned=1 seed=0 food=0 xp=53'
+        'CF_SHIFT_HARVEST PASS food=1 xp=54 seed=0 paid=12 refund=4 table=2 bag=5 linked=0'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=garden-fed'
+    }elseif($PatioSupply -eq 'DuoPantry'){
+        $done='PatioFarmTaken'
+        'CF_SHIFT_GARDEN PASS planted=0 seeds=0 food=1 bag=5 held=0 linked=0'
+        'CF_SHIFT_TAKEN PASS food=1 seeds=2 farm=0 twice=0 closed=1 table=2 bag=5'
+        'CF_WORKSHOP_EXPANSION_YARD PASS reason=garden-taken'
     }elseif($PatioSupply -in @('DuoRecall','DuoCancel')){
-        "CF_DUO_SOURCE PASS version=$currentVersion builder=1 collected=3 load=3"
+        "CF_DUO_SOURCE PASS version=$duoVersion builder=1 collected=3 load=3"
         if($PatioSupply -eq 'DuoRecall'){
             $done='PatioDuoBack'
             'CF_DUO_RECALL PASS selected=1 stopped=1 kept=3 builder=1'
@@ -277,11 +329,11 @@ try {
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-shared'
     }elseif($PatioSupply -eq 'DuoFault'){
         $done='PatioDuoSafe'
-        'CF_DUO_SAFE PASS read=20 write=4 unchanged=1'
+        if($FarmRelief){'CF_DUO_SAFE PASS read=28 write=6 unchanged=1'}else{'CF_DUO_SAFE PASS read=20 write=4 unchanged=1'}
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-safe'
     }elseif($PatioSupply -eq 'DuoVerify'){
         $done='PatioDuoOpen'
-        'CF_DUO_VERIFY PASS sealed=1 open=1 follow=2 reserve=2 bag=7 duplicate=0'
+        if($FarmRelief){'CF_DUO_VERIFY PASS sealed=1 open=1 follow=1 reserve=2 bag=7 duplicate=0 farm=1'}else{'CF_DUO_VERIFY PASS sealed=1 open=1 follow=2 reserve=2 bag=7 duplicate=0'}
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-open'
     }elseif($PatioSupply -eq 'DuoStop'){
         $done='PatioDuoStop'
@@ -298,9 +350,11 @@ try {
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-one'
     }elseif($PatioSupply -eq 'DuoBareDone'){
         $done='PatioDuoBareDone'
-        "CF_DUO_SOURCE PASS version=$currentVersion builder=1 collected=1 load=1 bench=0 delivered=11 bag=3"
-        'CF_DUO_DROP PASS qty=1 follow=1'
-        'CF_DUO_DONE PASS door=1 supplied=12 reserve=0 refund=4 bag=7 follow=2'
+        "CF_DUO_SOURCE PASS version=$duoVersion builder=1 collected=1 load=1 bench=0 delivered=11 bag=3"
+        if($FarmRelief){'CF_DUO_DROP PASS qty=1 follow=0'
+            'CF_FARM_SHIFT_BACK PASS at_post=1 held=0 ready=1'
+        }else{'CF_DUO_DROP PASS qty=1 follow=1'}
+        if($FarmRelief){'CF_DUO_DONE PASS door=1 supplied=12 reserve=0 refund=4 bag=7 follow=1 farm=1'}else{'CF_DUO_DONE PASS door=1 supplied=12 reserve=0 refund=4 bag=7 follow=2'}
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-done'
     }elseif($PatioSupply -eq 'DuoGap'){
         $done='PatioDuoGap'
@@ -311,15 +365,18 @@ try {
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-gap'
     }elseif($PatioSupply -eq 'DuoPick'){
         $done='PatioDuoHaul'
-        "CF_DUO_SOURCE PASS version=$currentVersion builder=1 collected=0 load=0 bench=2 delivered=9 bag=3"
+        "CF_DUO_SOURCE PASS version=$duoVersion builder=1 collected=0 load=0 bench=2 delivered=9 bag=3"
         'CF_DUO_ORDER PASS selected=1 bench=1 limit=3 door=1 keep=2'
         'CF_DUO_PICK PASS qty=3 left=2 held=3 xp=53'
+        if($FarmRelief){'CF_FARM_SHIFT_PICK PASS out=1 linked=1'}
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-haul'
     }elseif($PatioSupply -in @('DuoDone','DuoResume')){
         $done=if($PatioSupply -eq 'DuoResume'){'PatioDuoWake'}else{'PatioDuoDone'}
-        "CF_DUO_SOURCE PASS version=$currentVersion builder=1 collected=3 load=3 bench=2 delivered=9 bag=3"
-        'CF_DUO_DROP PASS qty=3 follow=1'
-        'CF_DUO_DONE PASS door=1 supplied=12 reserve=2 refund=4 bag=7 follow=2'
+        "CF_DUO_SOURCE PASS version=$duoVersion builder=1 collected=3 load=3 bench=2 delivered=9 bag=3"
+        if($FarmRelief){'CF_DUO_DROP PASS qty=3 follow=0'
+            'CF_FARM_SHIFT_BACK PASS at_post=1 held=0 ready=1'
+        }else{'CF_DUO_DROP PASS qty=3 follow=1'}
+        if($FarmRelief){'CF_DUO_DONE PASS door=1 supplied=12 reserve=2 refund=4 bag=7 follow=1 farm=1'}else{'CF_DUO_DONE PASS door=1 supplied=12 reserve=2 refund=4 bag=7 follow=2'}
         'CF_WORKSHOP_EXPANSION_YARD PASS reason=duo-done'
     }elseif($PatioSupply -eq 'CrewUndo'){
         $done='PatioCrewOff'
@@ -831,7 +888,11 @@ try {
         $scenes=@('FloorWork','FencePlan','FenceWork','Courtyard')
         if($PatioSupply -eq 'Pickup'){$scenes=@('MissingFiber','RiverOrder','Ordered')}
         elseif($PatioSupply -eq 'DuoGap'){$scenes=@('DuoStock','DuoGap','DuoDoor')}
+        elseif($PatioSupply -eq 'DuoSow'){$scenes=@('FarmFiber','FarmSeeds','DuoHint','DuoOrder','FarmReserved','FarmWaiting')}
+        elseif($PatioSupply -eq 'DuoHarvest'){$scenes=@('FarmGrowth','FarmHarvest')}
+        elseif($PatioSupply -eq 'DuoPick' -and $FarmRelief){$scenes=@('FarmReady','DuoHint','DuoOrder','DuoTransit')}
         elseif($PatioSupply -eq 'DuoPick'){$scenes=@('DuoHint','DuoOrder','DuoTransit')}
+        elseif($PatioSupply -eq 'DuoDone' -and $FarmRelief){$scenes=@('FarmDrop','DuoPaid','DuoDone')}
         elseif($PatioSupply -eq 'DuoDone'){$scenes=@('DuoPaid','DuoDone')}
         elseif($PatioSupply -in @('DuoShare','DuoFull')){$scenes=@('DuoExtra')}
         elseif($PatioSupply -eq 'DuoCancel'){$scenes=@('DuoCancel','DuoTaken')}
@@ -904,7 +965,7 @@ try {
         Write-Host '截图完整性和分辨率已核对，画面与中文仍须逐张检查'
     }
 } finally {
-    foreach($name in @('PatioDuoGap','PatioDuoHaul','PatioDuoDone','PatioDuoOpen','PatioDuoRest','PatioDuoStop','PatioDuoWake','PatioDuoOne','PatioDuoBareDone','PatioDuoBack','PatioDuoSplit','PatioDuoOff','PatioDuoFull','PatioDuoSafe','PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioSideGather','PatioSpare','PatioShared','PatioStopped','PatioRetrieved','PatioOne','PatioCollected','PatioWoven','PatioHeld','PatioBuilderRest','PatioBrush','PatioHand','PatioWallBack','PatioGateWork','PatioOpened','PatioSupper','PatioCrewWest','PatioCrewLoad','PatioCrewDone','PatioCrewMeal','PatioCrewSafe','PatioCrewOff','PatioCrewWait','PatioDoorStock','PatioDoorClear','PatioDoorHeld','PatioDoorWorking','PatioDoorDone','PatioDoorOff','PatioMealOrder','PatioMealHeld','PatioMealDone','PatioMealOff','PatioMealBack','PatioMealAfter','PatioMealRest','PatioMealGuard','PatioMealFull','PatioMealFetch','PatioMealWake','PatioDoorTaken','PatioHalfGate','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
+    foreach($name in @('PatioFarmMoved','PatioFarmSeeded','PatioFarmFed','PatioFarmTaken','PatioFarmGuard','PatioDuoGap','PatioDuoHaul','PatioDuoDone','PatioDuoOpen','PatioDuoRest','PatioDuoStop','PatioDuoWake','PatioDuoOne','PatioDuoBareDone','PatioDuoBack','PatioDuoSplit','PatioDuoOff','PatioDuoFull','PatioDuoSafe','PatioBlockedCrossing','PatioReassigned','PatioResting','PatioRefunded','PatioWalked','PatioRestock','PatioReheld','PatioSideGather','PatioSpare','PatioShared','PatioStopped','PatioRetrieved','PatioOne','PatioCollected','PatioWoven','PatioHeld','PatioBuilderRest','PatioBrush','PatioHand','PatioWallBack','PatioGateWork','PatioOpened','PatioSupper','PatioCrewWest','PatioCrewLoad','PatioCrewDone','PatioCrewMeal','PatioCrewSafe','PatioCrewOff','PatioCrewWait','PatioDoorStock','PatioDoorClear','PatioDoorHeld','PatioDoorWorking','PatioDoorDone','PatioDoorOff','PatioMealOrder','PatioMealHeld','PatioMealDone','PatioMealOff','PatioMealBack','PatioMealAfter','PatioMealRest','PatioMealGuard','PatioMealFull','PatioMealFetch','PatioMealWake','PatioDoorTaken','PatioHalfGate','PatioWeaving','PatioSupplyLoad','PatioBuilt','PatioHelping','PatioHelpRest','PatioHelpDone','PatioRangeSafe','PatioValid','PatioInvalid','PatioMoved','PatioWorking','PatioSeeds','PatioHarvest','PatioDinner','WorkshopExpansionSupplied','WorkshopExpansionBlocked','WorkshopExpansionCarry','WorkshopExpansionDone')){
         $outputFile=Join-Path $slots ($name+'.sav')
         if($started -and (Test-Path -LiteralPath $outputFile) -and (Get-Item -LiteralPath $outputFile).LastWriteTimeUtc -ge $started){
             [IO.File]::Copy($outputFile,(Join-Path $run ($name+'-generated.sav')),$false)

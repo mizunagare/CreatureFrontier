@@ -1,10 +1,12 @@
 #include "CompanionCargoComponent.h"
+#include "Algo/Count.h"
 #include "CFPlayerCharacter.h"
 #include "CompanionConstructionComponent.h"
 #include "ConstructionSupply.h"
 #include "CreatureCharacter.h"
 #include "CraftingCatalog.h"
 #include "EngineUtils.h"
+#include "FarmCropComponent.h"
 #include "FrontierSaveGame.h"
 #include "HomeModule.h"
 #include "InventoryComponent.h"
@@ -51,6 +53,27 @@ int32 UCompanionCargoComponent::PickupDemand() const
     return FMath::Min(PickupLimit,Pending.Shortfall);
 }
 
+AWorkStation* UCompanionCargoComponent::ReturnFarm() const
+{
+    auto* Farm=PickupFarm.Get();
+    return Farm && !Farm->IsActorBeingDestroyed() && Farm->bPlayerBuilt && Farm->PersistentId.IsValid() &&
+        Farm->RequiredSpecialty==EWorkSpecialty::Farming && Farm->GetWorld()==GetWorld()?Farm:nullptr;
+}
+
+bool UCompanionCargoComponent::CanBorrowFarmer() const
+{
+    const auto* Pet=CastChecked<ACreatureCharacter>(GetOwner());
+    const auto* Farm=Pet->WorkSite.Get();
+    return Pet->Activity==ECreatureActivity::Work && Pet->Health>0 && Pet->Stamina>0 && Pet->Nutrition>0 &&
+        !Pet->bResumeWorkAfterRest && !Pet->FeedingSite.IsValid() && !Pet->GetFieldResource() &&
+        !Pet->Construction->GetSite() && !Pet->GetCraftReturnPost() && !Pet->HasMealRun() && !Pet->HasPackedMeal() &&
+        !Pet->CarriedFood && !Pet->CarriedSeeds && !HasOrder() && !Count() && !IsPickup() &&
+        IsValid(Farm) && Farm->bPlayerBuilt && Farm->PersistentId.IsValid() && !Farm->IsActorBeingDestroyed() &&
+        Farm->GetWorld()==GetWorld() && Farm->RequiredSpecialty==EWorkSpecialty::Farming &&
+        Farm->Crop && !Farm->Crop->IsOccupied() && !Farm->StoredFood &&
+        Pet->GetVelocity().SizeSquared2D()<9 && Pet->CanReachWorkSite(Farm);
+}
+
 bool UCompanionCargoComponent::BeginPickup(AResourceNode* Node,AWorkStation* Workshop,ACFPlayerCharacter* Hero)
 {
     auto* Pet=CastChecked<ACreatureCharacter>(GetOwner());
@@ -67,7 +90,15 @@ bool UCompanionCargoComponent::BeginPickup(AResourceNode* Node,AWorkStation* Wor
     { Hero->Feedback=TEXT("请先在自建制作台按V选料源，再给配方或工地备料");return false; }
     if(Collector(Workshop) || Workshop->GetCraftHelper())
     { Hero->Feedback=TEXT("这台已有备料或帮工伙伴，未改派");return false; }
-    if(Pet->Activity!=ECreatureActivity::Follow || Pet->WorkSite || Pet->GetFieldResource() || Pet->GetCraftReturnPost() ||
+    auto* Farm=Pet->WorkSite.Get();
+    if(Farm && !CanBorrowFarmer())
+    {
+        Hero->Feedback=IsValid(Farm) && Farm->RequiredSpecialty==EWorkSpecialty::Farming?
+            TEXT("农工须在空圃待命，不能有种子、作物或存粮\n也可单选空手跟随的伙伴"):
+            TEXT("请单选空手跟随的伙伴或空圃农工\n原任务未改变");
+        return false;
+    }
+    if((!Farm && Pet->Activity!=ECreatureActivity::Follow) || Pet->GetFieldResource() || Pet->GetCraftReturnPost() ||
         Pet->Construction->GetSite() || Pet->FeedingSite.IsValid() || Pet->bResumeWorkAfterRest ||
         Pet->Stamina<=0 || Pet->Nutrition<=0 || Pet->CarriedSeeds || Pet->CarriedFood || HasOrder() || Count())
     { Hero->Feedback=TEXT("请单选空手跟随的伙伴，原任务未改变");return false; }
@@ -86,13 +117,26 @@ bool UCompanionCargoComponent::BeginPickup(AResourceNode* Node,AWorkStation* Wor
         }
     }
     if(!Missing){ Hero->Feedback=TEXT("这台的配方和工地不缺此资源，未派工");return false; }
+    if(Farm && !SiteId.IsValid())
+    { Hero->Feedback=TEXT("空圃农工只临时补工地建材\n配方备料请单选空手跟随的伙伴");return false; }
     if(Node->Remaining<=0){ Hero->Feedback=TEXT("这里暂时采空了，请换一处");return false; }
     if(!Pet->AssignFieldResource(Node))return false;
     if(!AssignWorkshop(Workshop,Hero))
-    { Pet->SetActivity(ECreatureActivity::Follow);Hero->Feedback=TEXT("制作台收货失败，伙伴恢复跟随");return false; }
+    {
+        Pet->CancelFieldResource();
+        Pet->WorkSite=Farm;
+        Pet->SetActivity(Farm?ECreatureActivity::Work:ECreatureActivity::Follow);
+        Hero->Feedback=TEXT("制作台收货失败，原指令已保留");return false;
+    }
     PickupLimit=FMath::Min3(Missing,Capacity,Node->Remaining);
     PickupRecipe=Workshop->CraftRecipeId;
     PickupSiteId=SiteId;
+    PickupFarm=Farm;
+    if(Farm)
+    {
+        Hero->Feedback=FString::Printf(TEXT("借调农工：最多%d份材料，交清回原圃\nT休息续工 | F召回改跟随"),PickupLimit);
+        return true;
+    }
     Hero->Feedback=FString::Printf(TEXT("%s：最多%d份%s，交后跟随\nF召回 | Z取回已采资源"),
         SiteId.IsValid()?TEXT("工地补料"):TEXT("单趟备料"),PickupLimit,
         *UCraftingCatalog::ItemName(Node->Definition->OutputItem));
@@ -108,6 +152,25 @@ void UCompanionCargoComponent::EndPickup()
     Pet->SetActivity(ECreatureActivity::Follow);
 }
 
+// 只在正常结算时恢复原岗位。召回、工地取消和有余料都沿用跟随，方便玩家取回实物。
+bool UCompanionCargoComponent::FinishSupply()
+{
+    auto* Farm=ReturnFarm();
+    if(!Farm || Count())
+    {
+        EndPickup();
+        return false;
+    }
+    auto* Pet=CastChecked<ACreatureCharacter>(GetOwner());
+    Pet->StopNavigation();
+    Pet->CancelFieldResource();
+    Pet->WorkSite=Farm;
+    Pet->NextNavigationUpdate=0;
+    Pet->bResumeWorkAfterRest=false;
+    Pet->SetActivity(ECreatureActivity::Work);
+    return true;
+}
+
 // 在写入前和替换世界前用同一份记录交叉核对。实物仍保存在原有货包和台内库存。
 bool UCompanionCargoComponent::ValidatePickups(const UFrontierSaveGame& Save)
 {
@@ -115,16 +178,25 @@ bool UCompanionCargoComponent::ValidatePickups(const UFrontierSaveGame& Save)
     for(const auto& Pet:Save.Creatures)
     {
         const bool Build=Pet.PickupSiteId.IsValid();
-        if(!Pet.PickupLimit && Pet.PickupRecipe.IsNone() && !Build)continue;
+        const bool FromFarm=Pet.PickupFarmId.IsValid();
+        if(!Pet.PickupLimit && Pet.PickupRecipe.IsNone() && !Build && !FromFarm)continue;
         if(Save.FormatVersion<(Build?42:39) || Pet.PickupLimit<=0 || Pet.PickupLimit>Capacity || (!Build && Pet.PickupRecipe.IsNone()) ||
             !Pet.Id.IsValid() || !Pet.DeliveryWorkshopId.IsValid() || !FMath::IsFinite(Pet.Health) ||
             (Pet.Activity==ECreatureActivity::Work && Pet.bResumeWorkAfterRest) ||
             Claimed.Contains(Pet.DeliveryWorkshopId) || Workers.Contains(Pet.Id))return false;
         const auto* Bench=Save.Facilities.FindByPredicate([&](const auto& R){return R.Id==Pet.DeliveryWorkshopId;});
         const auto* Source=Save.ResourceNodes.FindByPredicate([&](const auto& R){return R.Id==Pet.FieldResourceId;});
-        if(!Bench || Bench->CraftRevision!=(Build?5:4) || Bench->CraftCollectorId!=Pet.Id || !AWorkStation::ValidateCraft(*Bench) ||
+        if(!Bench || Bench->CraftRevision!=(FromFarm?6:Build?5:4) || Bench->CraftCollectorId!=Pet.Id || !AWorkStation::ValidateCraft(*Bench) ||
             Bench->CraftRecipe!=Pet.PickupRecipe || !ValidateSnapshot(Pet,nullptr,Bench) ||
             !Source || !Source->Definition.Get() || !Source->Definition.Get()->IsValidDefinition())return false;
+        if(FromFarm)
+        {
+            // 借出后玩家仍可放入种子。读档只核对原岗位身份，不要求它始终空着。
+            const auto* Farm=Save.Facilities.FindByPredicate([&](const auto& R){return R.Id==Pet.PickupFarmId;});
+            if(Save.FormatVersion<43 || !Build || Bench->CollectorFarmId!=Pet.PickupFarmId || !Farm ||
+                Farm->Specialty!=EWorkSpecialty::Farming || Farm->Id==Bench->Id ||
+                Algo::CountIf(Save.Facilities,[&](const auto& R){return R.Id==Farm->Id;})!=1)return false;
+        }
         const auto Item=Source->Definition.Get()->OutputItem;
         if(Pet.CargoItems.FindRef(Item)>Pet.PickupLimit)return false;
         if(Build)

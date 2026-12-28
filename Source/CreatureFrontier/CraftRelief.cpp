@@ -27,7 +27,7 @@ void ACFPlayerCharacter::CommandCraftRelief()
     {
         auto* Follower=SelectedCompanion.Get();
         if(!bSingleCompanionMode || !IsCommandTarget(Follower))
-        { Feedback=TEXT("先用L单选一位空手跟随的伙伴，再按Shift+E备料");return; }
+        { Feedback=TEXT("先用L单选空手跟随伙伴，再按Shift+E备料\n工地缺料也可单选空圃待命的农工");return; }
         Follower->Cargo->BeginPickup(Node,GetDeliveryWorkshop(),this);
         return;
     }
